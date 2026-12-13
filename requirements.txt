@@ -1,5 +1,4 @@
-flask==3.1.*
-gunicorn==23.*
-numpy==2.5.3
-pandas==3.0.5
-requests==2.34.2
+flask>=3.0,<4
+gunicorn>=23,<27
+requests>=2.32,<3
+rich>=13,<15
