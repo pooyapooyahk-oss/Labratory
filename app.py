@@ -1,5 +1,6 @@
 import os, secrets, threading, time
 import requests
+from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, Response, abort, redirect, render_template_string, request
 from trader import PaperTrader
 
@@ -25,20 +26,71 @@ def telegram(text):
         print('Telegram send failed')  # never log the URL: it contains the token
 
 
+conn = {'tabdeal': (None, '…'), 'binance': (None, '…')}  # (ok, detail)
+HOSTS = ('https://data-api.binance.vision', 'https://api.binance.com')
+
+
+def fetch_closes(symbol):
+    error = ''
+    for host in HOSTS:
+        try:
+            r = requests.get(host + '/api/v3/klines', timeout=6,
+                             params={'symbol': symbol, 'interval': '1m', 'limit': 120})
+            r.raise_for_status()
+            return [float(row[4]) for row in r.json()], ''
+        except Exception as e:
+            error = str(e)[:90]
+    return [], error
+
+
+def seed():
+    # Same rules as the engine's Binance seeding, fetched in parallel
+    need = bot.MIN_REQUIRED_FOR_MACD + 5
+    coins = list(bot.COINS)
+    with ThreadPoolExecutor(10) as pool:
+        results = list(pool.map(fetch_closes, [bot.COINS[c]['symbol'] + 'USDT' for c in coins]))
+    good, error = 0, ''
+    with bot.lock:
+        for coin, (closes, err) in zip(coins, results):
+            error = err or error
+            if len(closes) < need:
+                continue
+            good += 1
+            if len(bot.history[coin]) < need:
+                bot.history[coin] = closes[-bot.HISTORY_LIMIT:]
+                bot.last_prices[coin] = closes[-1]
+        bot.loop_count = max(bot.loop_count, min(len(h) for h in bot.history.values()))
+        bot.save_state()
+    conn['binance'] = (good == len(coins), f'{good}/{len(coins)} {error}')
+    return good == len(coins)
+
+
+def tabdeal_error():
+    try:
+        requests.get('https://api1.tabdeal.org/r/api/v1/depth',
+                     params={'symbol': 'BTCIRT'}, timeout=6).raise_for_status()
+        return ''
+    except Exception as e:
+        return str(e)[:120]
+
+
 def worker():
     global status
-    try:
-        print(bot.seed_history_from_binance())
-    except Exception as e:
-        print('Seed skipped:', e)
+    seeded, last_try = False, 0
     with bot.lock:
         seen = {t.get('id') for t in bot.trades}
     while True:
         try:
+            if not seeded and time.time() - last_try > 60:
+                last_try = time.time()
+                seeded = seed()
             if running.is_set():
                 prices, source = bot.get_prices()
                 if prices:
                     bot.update_market(prices)
+                    conn['tabdeal'] = (True, f'{len(prices)}/{len(bot.COINS)} · {time.strftime("%H:%M:%S")} UTC')
+                else:
+                    conn['tabdeal'] = (False, f'{source} {tabdeal_error()}')
                 status = f'{source} | {time.strftime("%H:%M:%S")} UTC'
             else:
                 status = 'Stopped (stop-loss is not checked)'
@@ -78,14 +130,16 @@ nav{position:fixed;top:0;bottom:0;inset-inline-start:0;width:220px;background:#1
 nav.on{visibility:visible;box-shadow:0 0 0 100vmax #0009}
 nav a{display:block;padding:13px;color:#e4edf7;text-decoration:none;border-radius:8px}nav a.on{background:#2b4a6b}</style>
 <header><button id="menu" aria-label="menu">☰</button><h3>PaperTrader</h3></header>
-<nav id="nav">{% for k in ['home','positions','market','history','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
+<nav id="nav">{% for k in ['home','positions','history','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
 <p><small dir="auto">{{status}}</small></p>
+<div style="background:#162231;border-radius:8px;padding:8px;font-size:13px">{% for name,c in conn.items() %}
+<div>{{'🟡' if c[0] is none else '🟢' if c[0] else '🔴'}} {{t[name]}}: <span dir="ltr">{{c[1]}}</span></div>{% endfor %}</div>
 <section id="home"><p>{{t.total}}: <b>${{'%.2f'|format(total)}}</b></p><p>{{t.cash}}: ${{'%.2f'|format(cash)}}</p>
-<p>{{t.pnl}}: <b class="{{'g' if pnl>=0 else 'r'}}" dir="ltr">{{'%+.2f'|format(pnl)}}</b></p></section>
+<p>{{t.pnl}}: <b class="{{'g' if pnl>=0 else 'r'}}" dir="ltr">{{'%+.2f'|format(pnl)}}</b></p>
+<h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
+{% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
 <section id="positions"><h3>{{t.positions}}</h3><div class="w"><table><tr>{% for h in t.pcols %}<th>{{h}}{% endfor %}</tr>
 {% for p in opens %}<tr><td>{{p.coin}}<td>{{'%.4f'|format(p.entry)}}<td>{{'%.4f'|format(p.price)}}<td>{{'%.4f'|format(p.stop)}}<td>{{'%.4f'|format(p.tp or 0)}}<td dir="ltr" class="{{'g' if p.net>=0 else 'r'}}">{{'%+.2f'|format(p.net)}}</tr>{% endfor %}</table></div></section>
-<section id="market"><h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
-{% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
 <section id="history"><h3>{{t.history}}</h3><div class="w"><table><tr>{% for h in t.hcols %}<th>{{h}}{% endfor %}</tr>
 {% for x in trades %}<tr><td>{{x.coin}}<td dir="ltr">{{x.time}}<td dir="ltr">{{'%+.2f'|format(x.net_pnl or 0)}}<td dir="ltr">{{x.reason}}</tr>{% endfor %}</table></div></section>
 <section id="settings"><h3>{{t.settings}}</h3>
@@ -106,12 +160,12 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings')l
 
 
 TEXT = {
-    'fa': dict(home='داشبورد', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
+    'fa': dict(home='داشبورد', tabdeal='قیمت زنده (تبدیل)', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
                total='کل دارایی', cash='نقد', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
                mcols=['ارز', 'قیمت $', 'RSI', 'MACD'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
-    'en': dict(home='Dashboard', positions='Open positions', market='Market', history='History', settings='Settings',
+    'en': dict(home='Dashboard', tabdeal='Live price (Tabdeal)', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
                total='Total', cash='Cash', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
@@ -144,7 +198,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
-            PAGE, lang=lang, t=TEXT[lang], status=status, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
+            PAGE, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
             opens=opens, market=market, trades=bot.trades[::-1], csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE))
 
