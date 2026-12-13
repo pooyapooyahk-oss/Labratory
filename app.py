@@ -1,4 +1,4 @@
-import os, secrets, threading, time
+import json, os, secrets, threading, time
 import requests
 from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, Response, abort, redirect, render_template_string, request
@@ -10,7 +10,45 @@ CHAT_ID = os.environ.get('TELEGRAM_CHAT_ID', '')
 CSRF = secrets.token_hex(16)
 
 app = Flask(__name__)
+REDIS_URL = os.environ.get('UPSTASH_REDIS_REST_URL', '').strip().strip('"')
+REDIS_TOKEN = os.environ.get('UPSTASH_REDIS_REST_TOKEN', '').strip().strip('"')
+KEY = 'papertrader:state'
+
+
+def redis(*command):
+    r = requests.post(REDIS_URL, json=list(command), timeout=10,
+                      headers={'Authorization': f'Bearer {REDIS_TOKEN}'})
+    r.raise_for_status()
+    return r.json().get('result')
+
+
+# Restore before the bot loads. A failed read stops startup, so saved data is never overwritten.
+if REDIS_URL:
+    saved = redis('GET', KEY)
+    if saved:
+        with open(PaperTrader.STATE_FILE, 'w', encoding='utf-8') as f:
+            f.write(saved)
+
 bot = PaperTrader()
+last_sync = [None, 0]  # signature of important data, time
+
+
+def sync():
+    if not REDIS_URL:
+        return
+    with bot.lock:
+        sig = json.dumps([bot.holdings, bot.LEVERAGE, [t.get('id') for t in bot.trades]])
+    # Upload at once on a trade or setting change, otherwise once a minute (free quota)
+    if sig == last_sync[0] and time.time() - last_sync[1] < 60:
+        return
+    try:
+        bot.save_state()
+        with open(bot.STATE_FILE, encoding='utf-8') as f:
+            redis('SET', KEY, f.read())
+        last_sync[:] = [sig, time.time()]
+        conn['storage'] = (True, time.strftime('%H:%M:%S') + ' UTC')
+    except Exception as e:
+        conn['storage'] = (False, str(e)[:100])
 running = threading.Event()
 running.set()
 status = 'Starting…'
@@ -26,7 +64,8 @@ def telegram(text):
         print('Telegram send failed')  # never log the URL: it contains the token
 
 
-conn = {'tabdeal': (None, '…'), 'binance': (None, '…')}  # (ok, detail)
+conn = {'tabdeal': (None, '…'), 'binance': (None, '…'),
+        'storage': (None, '…' if REDIS_URL else 'Upstash not set')}  # (ok, detail)
 HOSTS = ('https://data-api.binance.vision', 'https://api.binance.com')
 
 
@@ -96,6 +135,7 @@ def worker():
                 status = f'{source} | {time.strftime("%H:%M:%S")} UTC'
             else:
                 status = 'Stopped (stop-loss is not checked)'
+            sync()
             with bot.lock:
                 new = [t for t in bot.trades if t.get('id') not in seen]
                 seen.update(t.get('id') for t in new)
@@ -191,12 +231,12 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings')l
 
 
 TEXT = {
-    'fa': dict(home='داشبورد', tabdeal='قیمت زنده (تبدیل)', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
+    'fa': dict(home='داشبورد', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
                mcols=['ارز', 'قیمت $', 'RSI', 'MACD'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
-    'en': dict(home='Dashboard', tabdeal='Live price (Tabdeal)', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
+    'en': dict(home='Dashboard', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
                total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
