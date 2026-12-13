@@ -144,14 +144,29 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px;borde
 .g{color:#4ade80}.r{color:#f87171}section{display:none}section.on{display:block}
 nav{position:fixed;top:0;bottom:0;inset-inline-start:0;width:220px;background:#162231;padding:14px;visibility:hidden;z-index:2}
 nav.on{visibility:visible;box-shadow:0 0 0 100vmax #0009}
-nav a{display:block;padding:13px;color:#e4edf7;text-decoration:none;border-radius:8px}nav a.on{background:#2b4a6b}</style>
+nav a{display:block;padding:13px;color:#e4edf7;text-decoration:none;border-radius:8px}nav a.on{background:#2b4a6b}body{background:linear-gradient(160deg,#1b1240,#0b1d33 55%,#082a2a) fixed;min-height:100vh}
+header{background:linear-gradient(90deg,#7c3aed,#2563eb,#06b6d4);border-radius:16px;padding:0 12px;box-shadow:0 6px 18px #0006}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:10px}.card{border-radius:14px;padding:12px;color:#fff;box-shadow:0 4px 14px #0005}
+.card b{display:block;font-size:20px;margin-top:6px}
+.c1{background:linear-gradient(135deg,#7c3aed,#4f46e5)}.c2{background:linear-gradient(135deg,#0369a1,#0e7490)}
+.c3{background:linear-gradient(135deg,#b45309,#c2410c)}.c4{background:linear-gradient(135deg,#047857,#0f766e)}
+.c5{background:linear-gradient(135deg,#be123c,#9f1239)}
+h3{color:#67e8f9}header h3{color:#fff}table{background:#ffffff0d;border-radius:12px;overflow:hidden}
+th{background:#4f46e566;color:#e0e7ff}tr:nth-child(even) td{background:#ffffff0a}td:first-child{color:#fbbf24;font-weight:bold}
+nav{background:linear-gradient(180deg,#312e81,#0f2942)}nav a.on{background:linear-gradient(90deg,#7c3aed,#2563eb)}
+button,.b{background:linear-gradient(90deg,#7c3aed,#2563eb);color:#fff}
+button[value=start]{background:#047857}button[value=stop],button[value=close]{background:#be123c}
+</style>
 <header><button id="menu" aria-label="menu">☰</button><h3>PaperTrader</h3></header>
 <nav id="nav">{% for k in ['home','positions','history','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
 <p><small dir="auto">{{status}}</small></p>
 <div style="background:#162231;border-radius:8px;padding:8px;font-size:13px">{% for name,c in conn.items() %}
 <div>{{'🟡' if c[0] is none else '🟢' if c[0] else '🔴'}} {{t[name]}}: <span dir="ltr">{{c[1]}}</span></div>{% endfor %}</div>
-<section id="home"><p>{{t.total}}: <b>${{'%.2f'|format(total)}}</b></p><p>{{t.cash}}: ${{'%.2f'|format(cash)}}</p>
-<p>{{t.pnl}}: <b class="{{'g' if pnl>=0 else 'r'}}" dir="ltr">{{'%+.2f'|format(pnl)}}</b></p>
+<section id="home"><div class="cards">
+<div class="card c1">💰 {{t.total}}<b dir="ltr">${{'{:,.2f}'.format(total)}}</b></div>
+<div class="card c2">💵 {{t.cash}}<b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
+<div class="card c3">🪙 {{t.crypto}}<b dir="ltr">${{'{:,.2f}'.format(total-cash)}}</b></div>
+<div class="card {{'c4' if pnl>=0 else 'c5'}}">{{'📈' if pnl>=0 else '📉'}} {{t.pnl}}<b dir="ltr">{{'{:+,.2f}'.format(pnl)}}</b></div></div>
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
 {% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
 <section id="positions"><h3>{{t.positions}}</h3><div class="w"><table><tr>{% for h in t.pcols %}<th>{{h}}{% endfor %}</tr>
@@ -177,12 +192,12 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings')l
 
 TEXT = {
     'fa': dict(home='داشبورد', tabdeal='قیمت زنده (تبدیل)', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
-               total='کل دارایی', cash='نقد', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
+               total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
                mcols=['ارز', 'قیمت $', 'RSI', 'MACD'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
     'en': dict(home='Dashboard', tabdeal='Live price (Tabdeal)', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
-               total='Total', cash='Cash', pnl='P/L', start='Start', stop='Stop', close='Close all',
+               total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
                mcols=['Coin', 'Price $', 'RSI', 'MACD'], hcols=['Coin', 'Time', 'Net', 'Reason']),
@@ -210,7 +225,7 @@ def home():
             macd, sig = bot.calculate_macd(h)
             market.append((info['symbol'], f'{price:,.4f}' if price else '--',
                            f'{rsi:.1f}' if rsi is not None else '…',
-                           '…' if macd is None else ('▲' if macd > sig else '▼')))
+                           '…' if macd is None else ('🟢▲' if macd > sig else '🔴▼')))
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
