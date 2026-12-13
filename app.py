@@ -83,8 +83,10 @@ def worker():
         try:
             if not seeded and time.time() - last_try > 60:
                 last_try = time.time()
+                status = 'Fetching candles…'
                 seeded = seed()
             if running.is_set():
+                status = 'Fetching live prices (can take 1 min)…'
                 prices, source = bot.get_prices()
                 if prices:
                     bot.update_market(prices)
@@ -105,8 +107,22 @@ def worker():
         time.sleep(5)
 
 
+thread = None
+start_lock = threading.Lock()
+
+
+def ensure_worker():
+    # Start inside the process that serves requests, and restart if it died
+    global thread
+    with start_lock:
+        if thread is None or not thread.is_alive():
+            thread = threading.Thread(target=worker, daemon=True)
+            thread.start()
+
+
 @app.before_request
 def auth():
+    ensure_worker()
     if request.path == '/health':
         return
     if not PASSWORD:
@@ -223,6 +239,3 @@ def action():
 @app.get('/health')
 def health():
     return 'ok'
-
-
-threading.Thread(target=worker, daemon=True).start()
