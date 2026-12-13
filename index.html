@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html translate="no" class="notranslate" lang="en"><head><meta name="google" content="notranslate"><meta http-equiv="Content-Language" content="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f121a"><title>Pooya Crypto Lab</title>
+<style>
+:root{--bg:#0f121a;--panel:#1c212e;--text:#e6eefa;--muted:#94a3bc;--green:#26bf80;--red:#ed4d59;--blue:#408cff;--amber:#f2b333}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 Roboto,system-ui,sans-serif}
+body{max-width:720px;margin:auto;padding:0 10px 24px}
+h1{font-size:22px;margin:4px 0 10px}
+.row{display:flex;gap:6px;margin:6px 0}.scroll{overflow-x:auto;scrollbar-width:none}.scroll .pill{flex:0 0 auto;min-width:70px}
+.pill,.act{border:0;border-radius:14px;background:var(--panel);color:var(--muted);padding:11px 6px;font:inherit;cursor:pointer;flex:1}
+.pill.on{background:color-mix(in srgb,var(--c,var(--green)) 30%,var(--panel));color:var(--text);outline:2px solid var(--c,var(--green))}
+.act{color:var(--text);font-weight:700;padding:14px 4px;background:color-mix(in srgb,var(--c,#566) 35%,var(--panel))}.act:disabled{opacity:.5}
+canvas{width:100%;height:240px;background:var(--panel);border-radius:14px;display:block}
+.status{background:var(--panel);border-radius:12px;padding:9px 12px;margin:8px 0;color:var(--muted);border-left:4px solid var(--blue)}
+.status.busy{border-color:var(--amber)}.status.ok{border-color:var(--green)}.status.err{border-color:var(--red);color:var(--red)}
+.card{background:var(--panel);border-radius:16px;padding:14px;margin:8px 0;border-top:3px solid var(--c,var(--muted))}
+.top{display:flex;justify-content:space-between;align-items:center}.big{font-size:30px;font-weight:700}.m{color:var(--muted);font-size:12px}.s{color:var(--muted);font-size:10.5px;margin-top:8px}
+.pb{height:9px;background:#0f121a;border-radius:6px;position:relative;margin:3px 0 10px}.pb i{display:block;height:100%;border-radius:6px}.pb u{position:absolute;top:-3px;width:2px;height:15px;background:#fff}
+.g{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}.t{background:#0f121a;border-radius:10px;padding:8px}.t b{display:block;font-size:15px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.chip{border-radius:12px;padding:4px 10px;font-size:11px;font-weight:700;background:color-mix(in srgb,var(--c) 25%,#0f121a);color:var(--c)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:4px;padding:6px 6px calc(10px + env(safe-area-inset-bottom));background:var(--bg);max-width:720px;margin:auto}
+nav button{flex:1;border:0;border-radius:12px;background:var(--panel);color:var(--muted);font-size:9.5px;padding:11px 0;min-width:0}
+nav button.on{background:color-mix(in srgb,var(--green) 30%,var(--panel));color:var(--text);outline:2px solid var(--green)}nav button:disabled{opacity:.4}
+.in{width:100%;padding:11px;border:0;border-radius:12px;background:var(--panel);color:var(--text);font:inherit;margin:4px 0}textarea.in{min-height:90px;font-size:12px}
+.card a{color:var(--text);text-decoration:none;font-weight:700}.card .why{color:#8a94a8}h2{font-size:16px;margin:12px 0 4px}
+.gt{width:100%;border-collapse:separate;border-spacing:3px;font-size:11px;text-align:center}.gt th{color:var(--muted);font-weight:600;padding:3px 0}
+.gt td{border-radius:9px;padding:9px 2px;background:var(--panel);cursor:pointer;line-height:1.25}.gt td.sel{outline:2px solid var(--blue)}
+.gt td.scan{animation:bl 1s infinite}@keyframes bl{50%{opacity:.35}}.gt td.cn{text-align:left;padding-left:8px;font-weight:700;cursor:default}
+.dl{font-size:12px;line-height:1.55}.pr{display:flex;gap:6px}.pr .pill{font-size:11px;padding:10px 2px}
+.ev{padding:5px 0;border-bottom:1px solid #ffffff10;font-size:12px;line-height:1.45;cursor:pointer;word-break:break-word}.ev.fl{animation:fl 1.6s}@keyframes fl{0%{background:#408cff55}100%{background:transparent}}
+.kd{display:inline-block;border-radius:8px;padding:1px 6px;font-size:10px;font-weight:700;background:color-mix(in srgb,var(--c) 25%,#0f121a);color:var(--c)}
+.dtl{margin:6px 0 2px 6px;padding:6px 8px;background:#0f121a;border-radius:8px;font-size:11.5px;cursor:default}
+.pbar{position:relative;height:10px;border-radius:6px;background:linear-gradient(90deg,#ed4d5966,#2a3142 50%,#26bf8066);margin:12px 0 4px}.pbar .en{position:absolute;top:-3px;width:2px;height:16px;background:#fff}.pbar b{position:absolute;top:-4px;width:16px;height:16px;margin-left:-8px;border-radius:50%;border:2px solid #fff;transition:left .6s}
+.pulse{animation:bl 1.2s infinite}
+
+.top-bar{direction:ltr;text-align:left;position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;margin:0 -10px 8px;padding:10px 12px;background:var(--bg);border-bottom:1px solid #20283a}
+.burger{flex:none;width:42px;height:42px;border:0;border-radius:12px;background:var(--panel);color:var(--text);font-size:22px;line-height:1;cursor:pointer}
+.who{flex:1;min-width:0;line-height:1.25}.who b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.who span{font-size:13px;font-weight:700}
+#scrim{position:fixed;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .25s;z-index:40}
+#scrim.open{opacity:1;pointer-events:auto}
+#drawer{position:fixed;top:0;bottom:0;left:0;width:min(80vw,300px);background:var(--panel);transform:translateX(-102%);transition:transform .28s ease;z-index:50;display:flex;flex-direction:column;padding:16px 12px calc(16px + env(safe-area-inset-bottom));box-shadow:4px 0 24px rgba(0,0,0,.45);direction:ltr;overflow-y:auto}
+#drawer.open{transform:none}
+#drawer .brand{font-size:17px;font-weight:700;margin:2px 4px 2px}#drawer .sub{font-size:12px;color:var(--muted);margin:0 4px 14px}
+#drawer button.it{display:flex;align-items:center;gap:12px;width:100%;border:0;border-radius:12px;background:transparent;color:var(--text);font:inherit;font-size:15px;padding:13px 12px;margin:2px 0;cursor:pointer;text-align:left}
+#drawer button.it.on{background:color-mix(in srgb,var(--green) 28%,var(--panel));outline:2px solid var(--green)}
+#drawer button.it i{font-style:normal;width:24px;text-align:center;font-size:18px}
+#drawer .sp{flex:1}#drawer .hr{height:1px;background:#2a3246;margin:10px 0}
+</style></head><body>
+<div class="top-bar"><button class="burger" id="menuBtn" aria-label="Menu">&#9776;</button>
+<div class="who"><b id="userName">Pooya</b><span id="userBal" class="m">--</span></div></div>
+<div id="scrim"></div>
+<div id="drawer"><div class="brand">POOYA CRYPTO LAB</div><div class="sub">Paper trading lab - simulation only</div>
+<button class="it" id="nL"><i>&#128200;</i>TRADE</button>
+<button class="it" id="nC"><i>&#128337;</i>CANDLES</button>
+<button class="it" id="nH"><i>&#128196;</i>HISTORY</button>
+<button class="it" id="nN"><i>&#128240;</i>NEWS</button>
+<div class="hr"></div>
+<button class="it" id="nS"><i>&#9881;</i>SETTINGS</button>
+<div class="sp"></div>
+<button class="it" id="nameBtn"><i>&#128100;</i>CHANGE NAME</button></div>
+<div id="pg-candle" hidden>
+<div class="row" id="cCoins"></div><div class="row scroll" id="cTfs"></div>
+<canvas id="cch"></canvas>
+<div class="status" id="cst">Choose a coin and timeframe.</div>
+<div class="card" id="cbadge" style="font-weight:700;font-size:13px">ANALYSIS: press ANALYZE &amp; PREDICT</div>
+<div class="s" style="margin:0 0 6px">Hollow candles after the blue line = pattern-only sketch of the next 2 bars (not guaranteed).</div>
+<div class="card" id="cres" style="font-size:12px;white-space:pre-line"></div>
+<div class="row"><button class="act" id="cAn" style="--c:var(--green);flex:1.5">ANALYZE &amp; PREDICT</button><button class="act" id="cRe" style="--c:var(--blue)">REFRESH</button></div></div>
+
+<div id="pg-hist" hidden>
+<div class="status" id="hst">Loading...</div>
+<div class="card" id="hsum" style="font-size:12px;white-space:pre-line"></div>
+<div id="hcards"></div>
+<div class="row"><button class="act" id="hEv" style="--c:var(--blue)">EVALUATE</button><button class="act" id="hLast" style="--c:var(--green)">SEND LAST</button><button class="act" id="hSum" style="--c:var(--amber)">SEND SUMMARY</button><button class="act" id="hClr">CLEAR</button></div></div>
+
+<div id="pg-set" hidden>
+<h2>Trading bot (simulation)</h2>
+<div class="m">TRADING STYLE (how often it may trade; position size is unchanged)</div><div class="pr" id="pPresets"></div><div class="s" id="pPrDesc"></div>
+<div class="card" id="pcfg" style="margin-top:8px"><span class="m">Loading...</span></div>
+<div class="status" id="pcfgSt">&nbsp;</div>
+<div class="row"><button class="act" data-a="reset" data-twice="1" style="--c:var(--red)">RESET ACCOUNT</button><a class="act" href="/api/paper/export" style="text-align:center;text-decoration:none">BACKUP</a><label class="act" style="text-align:center">RESTORE<input type="file" id="pimp" accept=".json" hidden></label></div>
+<h2>Data source (candles and prices)</h2>
+<div class="card m" style="line-height:1.5">Where the bot gets its candles and live prices. Candles of different sources are never mixed (each source has its own saved history). After a change the bot downloads the new source's history once. Save first, then press TEST.</div>
+<div class="m">Candles + model data</div><select class="in" id="srcSel"></select><div class="s" id="srcNote" style="margin:0 0 4px"></div>
+<div class="m">Live price of open positions</div><select class="in" id="srcPx"></select>
+<div class="m">Custom URL (only for CUSTOM / when Tabdeal needs another address)</div><input class="in" id="srcCustom" placeholder="https://api1.tabdeal.org/r/api/v1" autocomplete="off">
+<div class="m">CoinMarketCap API key (price only)</div><input class="in" id="srcCmc" type="password" autocomplete="off">
+<button class="pill" id="srcFb" style="width:100%;margin:4px 0;--c:var(--green)">IF A SOURCE FAILS, SWITCH TO THE NEXT ONE AUTOMATICALLY</button>
+<div class="row"><button class="act" id="srcSave" style="--c:var(--blue)">SAVE SOURCE</button><button class="act" id="srcTest" style="--c:var(--green)">TEST</button></div>
+<div class="status" id="srcSt">&nbsp;</div>
+<h2>Send predictions to a Telegram bot</h2>
+<div class="card m" style="line-height:1.5">1) In Telegram message @BotFather, send /newbot and copy the token.<br>2) Send any message (like /start) to your new bot.<br>3) Paste the token below, press FIND ID, then SAVE and SEND TEST.<br>Best practice on Render: set the environment variables TELEGRAM_TOKEN and TELEGRAM_CHAT_ID instead of typing the token here.</div>
+<input class="in" id="tTok" type="password" placeholder="Bot token (leave empty to keep the saved one)" autocomplete="off">
+<div class="row"><input class="in" id="tChat" placeholder="Chat ID" inputmode="numeric" style="margin:0"><button class="act" id="tFind" style="flex:.4">FIND ID</button></div>
+<button class="pill" id="tAuto" style="width:100%;margin:4px 0;--c:var(--green)">AUTO-SEND WHEN SIGNAL CHANGES</button>
+<button class="pill" id="tOnly" style="width:100%;margin:4px 0;--c:var(--green)">ONLY SEND LONG / SHORT SIGNALS</button>
+<button class="pill" id="tNews" style="width:100%;margin:4px 0;--c:var(--amber)">SEND STRONG NEWS ALERTS</button>
+<div class="row"><button class="act" id="tSave" style="--c:var(--blue)">SAVE</button><button class="act" id="tTest">SEND TEST</button></div>
+<div class="status" id="tst">&nbsp;</div>
+<div class="s">Trading-bot settings (leverage, fees, timeframes, risk, sensitivity, Telegram open/close alerts) are in the Trading bot section at the top of this page. The token is stored on the server and is never sent back to this page. Set APP_PASSWORD on Render so only you can open this app. If a token leaks, revoke it in @BotFather.</div></div>
+
+<div id="pg-news" hidden>
+<div class="status" id="nst">Loading...</div>
+<div class="row scroll" id="nBadges"></div>
+<div class="row"><button class="act" id="nRef" style="--c:var(--green)">REFRESH</button><button class="pill on" id="nPrice">PRICE ONLY</button><button class="act" id="nSrc" style="--c:var(--blue)">SOURCES</button></div>
+<div class="card" id="nPanel" hidden>
+<div class="m">RSS feeds (one URL per line)</div><textarea class="in" id="nRss" style="min-height:140px"></textarea>
+<div class="m">Public Telegram channels (name only, one per line)</div><textarea class="in" id="nTg" style="min-height:60px"></textarea>
+<div class="row"><button class="pill" id="nCc">CRYPTOCOMPARE</button><button class="pill" id="nRd">REDDIT</button></div>
+<div class="m">Optional: X API bearer token + usernames (latest post of each, max 20)</div>
+<input class="in" id="nXt" type="password" placeholder="X API Bearer Token (empty = keep saved)" autocomplete="off"><textarea class="in" id="nXu"></textarea>
+<button class="act" id="nSave" style="--c:var(--blue);width:100%">SAVE &amp; REFRESH</button>
+<div class="s">Sources are free except X. The model is a word-list heuristic: use it as one input, not as advice. The server refreshes the feed by itself every 5 minutes.</div></div>
+<div id="nCards"></div></div>
+
+<div id="pg-live">
+<div class="status" id="lst">Loading...</div>
+<div class="s" id="warm" style="margin:-2px 2px 6px"></div>
+<div class="g" id="ptiles"></div><div class="chips" id="pchips"></div>
+<div class="row"><button class="act" id="lAuto">AUTO</button><button class="act" id="lScan" data-a="scan" style="--c:var(--blue)">SCAN NOW</button></div>
+<div class="row"><button class="act" data-a="close_all" data-twice="1" style="--c:var(--red)">CLOSE ALL</button><button class="act" data-a="resume">RESUME</button></div>
+<div class="card" id="lNow" style="--c:var(--blue)"><span class="m">Connecting to the bot...</span></div>
+<div class="m" style="margin-top:8px">OPEN POSITIONS (live prices)</div><div id="lPos"></div>
+<div class="m" style="margin-top:8px">LIVE FEED <span id="lPulse"></span> &nbsp;(tap a line for the details)</div><div class="card dl" id="lLive" style="max-height:460px;overflow:auto"><span class="m">Waiting for events...</span></div>
+<div class="m" style="margin-top:10px">CLOSED TRADES</div><div id="pclosed"></div>
+<div class="m" style="margin-top:10px">EQUITY CURVE</div><svg id="peq" viewBox="0 0 300 60" style="width:100%;height:70px;background:var(--panel);border-radius:12px"></svg>
+<details style="margin-top:12px"><summary class="m" style="cursor:pointer">More: what the bot is analysing right now</summary>
+<div class="m" style="margin-top:8px">WHAT IT IS ANALYSING <span id="lAge"></span> (tap a cell for details)</div>
+<div id="lGrid"></div><div class="card dl" id="lDetail" hidden></div>
+<div class="m" style="margin-top:8px">WHAT BLOCKS TRADES RIGHT NOW</div><div class="chips" id="lBlock"></div><div class="s" id="lTip"></div>
+<div class="m" style="margin-top:8px">CANDIDATES (passed the filters)</div><div id="lCands"></div></details>
+<div class="s">The bot looks at each coin 3 seconds after a candle closes, all coins at the same time. ▲ LONG / ▼ SHORT = the model wants a trade. Simulation only: no real orders are ever sent. Not financial advice.</div></div>
+
+<script>
+const $=id=>document.getElementById(id),C={green:'#26bf80',red:'#ed4d59',blue:'#408cff',amber:'#f2b333',muted:'#94a3bc',text:'#e6eefa'};
+let cfg;
+const fp=v=>v>=10?v.toLocaleString('en',{minimumFractionDigits:2,maximumFractionDigits:2}):v.toFixed(4);
+const sgn=(v,d=2)=>(v>=0?'+':'')+v.toFixed(d);
+const col=s=>s==1?C.green:s==-1?C.red:C.muted, word=s=>s==1?'LONG':s==-1?'SHORT':'NO TRADE';
+async function api(path,body){const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
+function pills(el,items,get,set,mk){el.innerHTML='';items.forEach(it=>{const b=document.createElement('button');b.className='pill'+(get()==it.k?' on':'');b.textContent=it.t;if(it.c)b.style.setProperty('--c',it.c);
+  b.onclick=()=>{set(it.k);[...el.children].forEach(x=>x.classList.remove('on'));b.classList.add('on');mk&&mk()};el.appendChild(b)})}
+function tile(l,v,c=C.text){return `<div class="t"><span class="m">${l}</span><b style="color:${c}">${v}</b></div>`}
+(async()=>{for(;;){try{cfg=await api('/api/config');break}catch(e){await new Promise(r=>setTimeout(r,3000))}}})();
+
+// ================= TRADING BOT (account, settings) =================
+let PS=null,pTimer=null,cfgBuilt=false;const pfm=(v,d=2)=>v==null?'—':Number(v).toLocaleString('en',{minimumFractionDigits:d,maximumFractionDigits:d});
+const hm=ms=>new Date(ms).toISOString().slice(5,16).replace('T',' ');
+const PG={C:'pg-candle',H:'pg-hist',S:'pg-set',N:'pg-news',L:'pg-live'},NB={C:'nC',H:'nH',S:'nS',N:'nN',L:'nL'};
+let lTimer=null;
+function showTab(t){Object.keys(PG).forEach(k=>{$(PG[k]).hidden=k!=t;$(NB[k]).classList.toggle('on',k==t)});
+  clearInterval(pTimer);clearInterval(lTimer);clearInterval(LF.timer);try{localStorage.setItem('tab',t)}catch(e){}
+  if(t=='L'){lfLoad();LF.timer=setInterval(lfLoad,1000);lLoad();pTimer=setInterval(lLoad,3000);lTimer=setInterval(()=>PS&&lRender(),1000)}
+  else if(t=='C')cLoad();
+  else if(t=='H'){hLoad();pTimer=setInterval(hLoad,20000)}else if(t=='S'){cfgBuilt=false;pLoad();sLoad()}else if(t=='N'){nLoad();pTimer=setInterval(nLoad,30000)}}
+Object.keys(NB).forEach(k=>$(NB[k]).onclick=()=>{showTab(k);menu(false)});
+
+// ---- SIDE MENU + HEADER (name, balance, daily profit/loss) ----
+function menu(open){$('drawer').classList.toggle('open',open);$('scrim').classList.toggle('open',open)}
+$('menuBtn').onclick=()=>menu(!$('drawer').classList.contains('open'));$('scrim').onclick=()=>menu(false);
+document.addEventListener('keydown',e=>{if(e.key=='Escape')menu(false)});
+{let sx=null;document.addEventListener('touchstart',e=>{sx=e.touches[0].clientX},{passive:true});
+ document.addEventListener('touchend',e=>{if(sx===null)return;const dx=e.changedTouches[0].clientX-sx;
+   if(sx<24&&dx>60)menu(true);else if(dx<-60&&$('drawer').classList.contains('open'))menu(false);sx=null},{passive:true})}
+const getName=()=>{try{return localStorage.getItem('uname')||'Pooya'}catch(e){return 'Pooya'}};
+function setName(){const v=prompt('Your name',getName());if(v&&v.trim()){try{localStorage.setItem('uname',v.trim().slice(0,24))}catch(e){}$('userName').textContent=getName()}}
+$('userName').textContent=getName();$('userName').onclick=setName;$('nameBtn').onclick=()=>{menu(false);setName()};
+async function hdrLoad(){try{const j=await api('/api/paper/live?since=999999999'),eq=j.equity,d0=j.day_start,el=$('userBal');
+  if(eq==null){return}
+  let t=`${pfm(eq)} USDT`;
+  if(d0>0){const d=eq-d0,pc=d/d0*100,c=d>=0?C.green:C.red;
+    el.innerHTML=`${esc(t)} <span style="color:${c}">(${sgn(d)} | ${sgn(pc)}%)</span>`;el.style.color=C.text}
+  else{el.textContent=t}}catch(e){}}
+hdrLoad();setInterval(hdrLoad,3000);
+
+const pMsg=(t,k)=>{sset('lst',t,k);sset('pcfgSt',t,k)};
+async function pLoad(){try{PS=await api('/api/paper');pRender()}catch(e){pMsg('Bot error: '+e.message,'err')}}
+async function pAct(name,body){try{PS=await api('/api/paper/'+name,body||{});if(name=='preset'||name=='cfg')cfgBuilt=false;pRender();if(!$('pg-live').hidden)lRender()}catch(e){pMsg('Bot error: '+e.message,'err')}}
+document.querySelectorAll('[data-a]').forEach(b=>{const lab=b.textContent;b.onclick=()=>{
+  if(b.dataset.twice&&b.textContent!='TAP AGAIN'){b.textContent='TAP AGAIN';setTimeout(()=>{if(b.textContent=='TAP AGAIN')b.textContent=lab},3000);return}
+  b.textContent=lab;pAct(b.dataset.a)}});
+$('pimp').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{await api('/api/paper/import',JSON.parse(await f.text()));pMsg('Backup restored','ok');pLoad()}catch(x){alert('Restore failed: '+x.message)}};
+function pRender(){const s=PS,m=s.summary,A=s.auto;
+  const pf=m.pf=='inf'?'inf':m.pf==null?'—':m.pf.toFixed(2);
+  $('ptiles').innerHTML=tile('EQUITY',pfm(m.equity))+tile('RETURN',sgn(m.ret,1)+'%',m.ret>=0?C.green:C.red)+tile('WALLET',pfm(m.wallet))+tile('UNREALIZED',sgn(m.unreal),m.unreal>=0?C.green:C.red)+tile('TRADES',m.n)+tile('WIN RATE',m.win==null?'—':m.win.toFixed(0)+'%')+tile('PROFIT FACTOR',pf)+tile('MAX DD',m.dd.toFixed(1)+'%',C.red)+tile('FEES',pfm(m.fees));
+  $('pchips').innerHTML=(s.halt?`<span class="chip" style="--c:${C.red}">PAUSED: ${esc(s.halt.msg||s.halt)}</span>`:'')+`<span class="chip" style="--c:${C.blue}">${s.cfg.tf=='auto'?'AUTO timeframe':s.cfg.tf} | ${s.cfg.risk} risk | x${s.cfg.leverage}</span><span class="chip" style="--c:${C.muted}">today: ${s.day.trades||0} trades</span>`;
+  const e=s.eq;if(e.length>1){const lo=Math.min(...e),hi=Math.max(...e);$('peq').innerHTML=`<polyline points="${e.map((v,i)=>`${i/(e.length-1)*300},${56-(v-lo)/((hi-lo)||1)*52}`).join(' ')}" fill="none" stroke="${C.blue}" stroke-width="1.5"/>`}
+  $('pclosed').innerHTML=s.closed.length?s.closed.map(c=>`<div class="card" style="--c:${c.net>=0?C.green:C.red};padding:9px"><div class="top"><span>${word(c.side)} ${c.sym.split('/')[0]} x${c.lev} <span class="m">${c.reason}</span></span><b style="color:${c.net>=0?C.green:C.red}">${sgn(c.net)} (${sgn(c.roe,1)}%)</b></div><div class="m">${fp(c.entry)} → ${fp(c.exit)} | ${hm(c.t_close)} UTC</div></div>`).join(''):'<div class="card m">No closed trades yet.</div>';
+  presetRow($('pPresets'),$('pPrDesc'));sset('pcfgSt',s.msg||'Changes apply from the next scan.',s.state!='idle'?'busy':'');
+  if(!cfgBuilt){cfgBuilt=true;const sel=(id,opts,v)=>`<select id="${id}" style="width:100%;padding:9px;border-radius:10px;background:#0f121a;color:var(--text);border:0;margin:3px 0">${opts.map(o=>`<option value="${o}" ${o==v?'selected':''}>${o}</option>`).join('')}</select>`;
+    $('pcfg').innerHTML=`<div class="m">Timeframe</div>${sel('c_tf',['auto',...s.tfs],s.cfg.tf)}<div class="m">Auto timeframes (used when Timeframe = auto)</div><div class="row scroll" id="c_tfs">${s.tfs.map(t=>`<button class="pill${(s.cfg.auto_tfs||[]).includes(t)?' on':''}" data-t="${t}">${t}</button>`).join('')}</div><div class="m">Risk (position size per trade)</div>${sel('c_risk',['low','mid','high'],s.cfg.risk)}<div class="m">Filter sensitivity (more sensitive = more trades)</div>${sel('c_sens',s.sens.map(x=>x[0]),s.cfg.sens)}<div class="m">Position sizing</div>${sel('c_size',['risk','margin'],s.cfg.size_mode)}<button class="pill${s.cfg.notify?' on':''}" id="c_notify" style="width:100%;margin:6px 0">TELEGRAM ALERTS ON PAPER OPEN / CLOSE</button>`+s.fields.map(([k,l])=>`<div class="m">${l}</div><input id="c_${k}" type="number" step="any" value="${s.cfg[k]}" style="width:100%;padding:9px;border-radius:10px;background:#0f121a;color:var(--text);border:0;margin:3px 0">`).join('')+`<button class="act" id="cSave" style="width:100%;margin-top:8px;--c:var(--green)">SAVE SETTINGS</button>`;
+    document.querySelectorAll('#c_tfs .pill').forEach(b=>b.onclick=()=>b.classList.toggle('on'));$('c_notify').onclick=()=>$('c_notify').classList.toggle('on');
+    $('cSave').onclick=()=>{const cfg={tf:$('c_tf').value,risk:$('c_risk').value,sens:$('c_sens').value,size_mode:$('c_size').value,notify:$('c_notify').classList.contains('on'),auto_tfs:[...document.querySelectorAll('#c_tfs .pill.on')].map(b=>b.dataset.t)};
+      if(!cfg.auto_tfs.length){pMsg('Pick at least one auto timeframe','err');return}
+      s.fields.forEach(([k])=>{const v=parseFloat($('c_'+k).value);if(!isNaN(v))cfg[k]=v});pAct('cfg',{cfg})}}}
+const PRDESC={careful:'CAREFUL: strict filters, slow timeframes (15m-4h), few trades.',balanced:'BALANCED: normal filters, 15m-4h.',active:'ACTIVE: relaxed filters, 5m-1h, up to 5 positions: clearly more trades.',turbo:'TURBO: loosest filters, 5m-1h, also takes slightly negative-EV signals: many trades, lower quality. Judge it by PROFIT FACTOR after 30+ trades.'};
+const PRSENS={careful:'strict',balanced:'normal',active:'relaxed',turbo:'turbo'};
+function presetRow(box,desc){if(!PS||!PS.presets)return;const cur=Object.keys(PS.presets).find(k=>PRSENS[k]==PS.cfg.sens);
+  box.innerHTML=Object.keys(PS.presets).map(k=>`<button class="pill${k==cur?' on':''}" data-p="${k}" style="--c:${k=='turbo'?'var(--red)':k=='active'?'var(--amber)':'var(--green)'}">${k.toUpperCase()}</button>`).join('');
+  box.querySelectorAll('button').forEach(b=>b.onclick=()=>pAct('preset',{name:b.dataset.p}));
+  desc.textContent=(PRDESC[cur]||'Custom settings.')+'  '+(PS.live?PS.live.sens_text:'')}
+
+// ================= LIVE (what the bot is analysing) =================
+let LSEL=null;
+const ageTxt=ms=>{const s=Math.max(0,Math.round((Date.now()-ms)/1000));return s<90?s+'s':s<5400?Math.round(s/60)+'m':(s/3600).toFixed(1)+'h'};
+const cdTxt=ms=>{const s=Math.max(0,Math.round(ms/1000));return s>=3600?Math.floor(s/3600)+'h'+String(Math.floor(s%3600/60)).padStart(2,'0'):Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+async function lLoad(){try{PS=await api('/api/paper');lRender();pRender()}catch(e){sset('lst','Error: '+e.message,'err')}}
+function lRender(){const s=PS,L=s.live,off=Date.now()-L.now,now=Date.now()-off;
+  sset('lst',`${s.state=='idle'?'idle (waiting for the next candle close)':'NOW: '+s.state}  |  ${s.auto?'AUTO ON':'AUTO OFF'}  |  today ${s.day.trades||0} trades  |  open ${s.positions.length}/${s.cfg.max_open}`+(s.msg?`\n${s.msg}`:''),s.state!='idle'?'busy':'');$('lst').style.whiteSpace='pre-line';
+  $('lAuto').textContent='AUTO: '+(s.auto?'ON':'OFF');$('lAuto').style.setProperty('--c',s.auto?'var(--green)':'#566');
+  const tfs=L.tfs,cur=L.cur;
+  let t=`<table class="gt"><tr><th></th>${tfs.map(tf=>`<th>${tf}<br><span style="font-weight:400">${L.next[tf]?cdTxt(L.next[tf]-L.now):''}</span></th>`).join('')}</tr>`;
+  L.syms.forEach((sym,i)=>{const coin=L.coins[i];t+=`<tr><td class="cn">${coin}</td>`;
+    tfs.forEach(tf=>{const c=L.cells[sym+'|'+tf],scan=cur&&cur[0]==tf&&(cur[1]==coin||cur[1]=='data'||(L.running||[]).includes(coin)),sel=LSEL==sym+'|'+tf;
+      let txt='—',col=C.muted;
+      if(c){const age=ageTxt(c.t);if(c.side==1){txt=`▲ LONG<br>${age}`;col=C.green}else if(c.side==-1){txt=`▼ SHORT<br>${age}`;col=C.red}else{txt=`${c.ok}/${c.n}<br>${age}`;col=c.n&&c.ok>=c.n-1?C.amber:C.muted}}
+      t+=`<td data-k="${sym}|${tf}" class="${sel?'sel':''}${scan?' scan':''}" style="color:${scan?C.blue:col}">${scan?'…<br>':''}${scan?'analysing':txt}</td>`});t+='</tr>'});
+  $('lGrid').innerHTML=t+'</table>';
+  $('lGrid').querySelectorAll('td[data-k]').forEach(td=>td.onclick=()=>{LSEL=td.dataset.k;lRender()});
+  const d=$('lDetail'),c=LSEL&&L.cells[LSEL];d.hidden=!LSEL;
+  if(LSEL){const [sy,tf]=LSEL.split('|');d.innerHTML=`<b>${sy.split('/')[0]} ${tf}</b> — ${c?(c.side==1?'<span style="color:'+C.green+'">LONG signal</span>':c.side==-1?'<span style="color:'+C.red+'">SHORT signal</span>':'no trade'):'not analysed yet'}`+(c?` <span class="m">(${ageTxt(c.t)} ago)</span>`+c.items.map(i=>`<div style="color:${i.st=='ok'?C.green:i.st=='near'?C.amber:C.red}">${i.st=='ok'?'✓':i.st=='near'?'~':'✗'} ${esc(i.k)}: ${esc(i.v)} <span class="m">(need ${esc(i.need)})</span></div>`).join(''):'')}
+  $('lAge').textContent=`| models cached: ${L.models_cached}`;
+  $('lBlock').innerHTML=L.blockers.length?L.blockers.slice(0,6).map(([k,n])=>`<span class="chip" style="--c:${C.amber}">${esc(k)} ×${n}</span>`).join(''):'<span class="m">Nothing is blocking: waiting for the next scan.</span>';
+  $('lTip').textContent=L.blockers.length?'Loosen it with a more active TRADING STYLE (ACTIVE or TURBO) or add faster timeframes (5m) in SETTINGS > Trading bot.':'';
+  $('lCands').innerHTML=s.cands.length?s.cands.map(c=>`<div class="card" style="--c:${col(c.side)};padding:9px;font-size:12px"><b style="color:${col(c.side)}">${word(c.side)} ${c.sym.split('/')[0]} ${c.tf}</b> &nbsp;P(win) ${(c.pw*100).toFixed(0)}% vs break-even ${(c.be_p*100).toFixed(0)}% · EV ${sgn(c.ev,2)}% · hold ${c.hold_h.toFixed(1)}h <span class="m">${ageTxt(c.t)} ago</span></div>`).join(''):'<div class="card m">No candidate right now.</div>';}
+$('lAuto').onclick=()=>pAct('auto',{on:!PS.auto});
+
+
+// ================= LIVE FEED (polled every second) =================
+const LF={since:0,evs:[],data:null,busy:false,open:{},timer:null,seen:0,sig:'',off:0};
+const KC={SCAN:C.blue,CANDIDATE:C.green,REJECT:C.muted,SKIP:C.amber,PICK:C.blue,OPEN:C.green,CLOSE:C.blue,MANAGE:C.amber,ERROR:C.red,INFO:C.muted};
+const clk=ms=>new Date(ms).toLocaleTimeString('en-GB');
+async function lfLoad(){if(LF.busy)return;LF.busy=true;
+  try{const j=await api('/api/paper/live?since='+LF.since);
+    if(j.last<LF.since){LF.evs=[];LF.sig='';LF.seen=0}
+    LF.evs=LF.evs.concat(j.events).slice(-150);LF.since=j.last;LF.data=j;LF.off=Date.now()-j.now;lfRender(j.events.length>0)}
+  catch(e){$('lPulse').innerHTML=`<span style="color:${C.red}">● offline</span>`}
+  finally{LF.busy=false}}
+function lfDetail(d){let h='<div class="dtl">';
+  if(d.p_up!=null)h+=`<div>P up <b>${(d.p_up*100).toFixed(0)}%</b> · P down <b>${(d.p_dn*100).toFixed(0)}%</b>${d.price?' · price '+fp(d.price):''}${d.secs!=null?' · analysed in '+d.secs+'s':''}</div>`;
+  if(d.edge){const e=d.edge;h+=`<div style="margin:3px 0">${d.side==1?'LONG':'SHORT'}: win chance ${(e.pw*100).toFixed(1)}% vs break-even ${(e.be_p*100).toFixed(1)}% · target ${e.tp.toFixed(2)}% · stop ${e.sl.toFixed(2)}% · costs ${e.cost.toFixed(2)}% · EV ${sgn(e.ev,3)}% · hold ${e.hold_h.toFixed(1)}h · score ${sgn(e.score,3)}</div>`}
+  (d.items||[]).forEach(i=>h+=`<div style="color:${i.st=='ok'?C.green:i.st=='near'?C.amber:C.red}">${i.st=='ok'?'✓':i.st=='near'?'~':'✗'} ${esc(i.k)}: ${esc(i.v)} <span class="m">(need ${esc(i.need)})</span></div>`);
+  if(d.reasons&&d.reasons.length)h+=`<div style="color:${C.amber};margin-top:3px">why: ${d.reasons.map(esc).join('; ')}</div>`;
+  return h+'</div>'}
+function lfRender(fresh){const j=LF.data;if(!j)return;const now=Date.now()-LF.off,c=j.cycle,run=j.running||[];
+  $('lPulse').innerHTML=`<span class="pulse" style="color:${C.green}">● live</span>`;
+  let h='';
+  if(c){const el=Math.max(0,(now-c.started)/1000),pct=c.n?Math.round(c.done/c.n*100):0;
+    h+=`<div class="top"><b style="color:${C.amber}"><span class="pulse">●</span> ${esc(String(c.stage).toUpperCase())} ${esc(c.tf)}</b><span class="m">${el.toFixed(0)}s</span></div>`
+     +`<div class="m">${esc(j.state)}${run.length?' · thinking about '+esc(run.join(', ')):''}</div>`
+     +`<div class="pb" style="margin-top:8px"><i style="width:${pct}%;background:${C.amber};transition:width .5s"></i></div><div class="m">${c.done}/${c.n} coins done</div>`
+     +c.steps.slice(-6).reverse().map(s=>`<div class="m">${clk(s.t)} · ${esc(s.x)}</div>`).join('')}
+  else{h+=`<div class="top"><b style="color:${j.auto?C.green:C.muted}">● ${j.auto?'WAITING FOR THE NEXT CANDLE':'AUTO IS OFF'}</b><span class="m">${esc(j.state!='idle'?j.state:'')}</span></div>`
+     +(j.last_cycle?`<div class="m">last scan: ${esc(j.last_cycle.tf)} took ${j.last_cycle.secs}s · ${j.last_cycle.cands} candidate(s) · ${j.last_cycle.opened} opened (${ageTxt(j.last_cycle.t)} ago)</div>`:'')}
+  const nx=Object.entries(j.next||{}).sort((a,b)=>a[1]-b[1]);
+  if(nx.length)h+=`<div class="chips">${nx.map(([tf,t])=>`<span class="chip" style="--c:${C.blue}">${esc(tf)} in ${cdTxt(t-now)}</span>`).join('')}</div>`;
+  h+=`<div class="m">equity ${pfm(j.equity)} · unrealized <b style="color:${j.unreal>=0?C.green:C.red}">${sgn(j.unreal)}</b> USDT</div>`;
+  $('lNow').innerHTML=h;
+  $('lPos').innerHTML=j.positions.length?j.positions.map(p=>{const cm=col(p.side),f=v=>Math.max(0,Math.min(1,(v-p.sl)/((p.tp-p.sl)||1))),pct=p.margin?p.unreal/p.margin*100:0,left=p.exit_ms-now;
+    return `<div class="card" style="--c:${cm};padding:10px;font-size:12px"><div class="top"><b style="color:${cm}">${word(p.side)} ${esc(p.sym.split('/')[0])} ${esc(p.tf)}${p.trail?' 🔒':''}</b><b style="color:${p.unreal>=0?C.green:C.red}">${sgn(p.unreal)} USDT (${sgn(pct,1)}%)</b></div>`
+     +`<div class="pbar"><i class="en" style="left:${f(p.entry)*100}%"></i><b style="left:${f(p.mark)*100}%;background:${p.unreal>=0?C.green:C.red}"></b></div>`
+     +`<div class="top m"><span>stop ${fp(p.sl)}</span><span>now ${fp(p.mark)}</span><span>target ${fp(p.tp)}</span></div>`
+     +`<div class="m" style="margin-top:4px">entry ${fp(p.entry)} · P(win) ${p.p_win==null?'—':(p.p_win*100).toFixed(0)+'%'} · ${left>0?'time left '+cdTxt(left):'past horizon'}${p.trail?' · stop is trailing (profit protected)':''}</div></div>`}).join(''):'<div class="card m">No open positions.</div>';
+  const openIds=Object.keys(LF.open).filter(k=>LF.open[k]).join(','),sig=(LF.evs.length?LF.evs[LF.evs.length-1].id:0)+'|'+openIds;
+  if(fresh||sig!==LF.sig){LF.sig=sig;const prev=LF.seen;
+    $('lLive').innerHTML=LF.evs.length?LF.evs.slice().reverse().slice(0,80).map(e=>{const k=KC[e.k]||C.text,o=LF.open[e.id],hd=!!e.d;
+      return `<div class="ev${prev&&e.id>prev?' fl':''}" data-id="${e.id}"><span class="m">${clk(e.t)}</span> <b class="kd" style="--c:${k}">${esc(e.k)}</b> ${esc(e.x)}${hd?` <span class="m">${o?'▲':'▼'}</span>`:''}${o&&hd?lfDetail(e.d):''}</div>`}).join(''):'<span class="m">Nothing yet: turn AUTO on or press SCAN NOW.</span>';
+    LF.seen=LF.evs.length?LF.evs[LF.evs.length-1].id:0}}
+$('lLive').onclick=ev=>{const r=ev.target.closest('[data-id]');if(!r||ev.target.closest('.dtl'))return;const id=r.dataset.id;LF.open[id]=!LF.open[id];LF.sig='';lfRender(false)};
+
+// ================= CANDLES / HISTORY / SETTINGS / SENTIMENT =================
+const TONE={green:C.green,red:C.red,muted:C.muted,amber:C.amber};
+const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const sset=(id,t,k='')=>{$(id).textContent=t;$(id).className='status '+k};
+const safeUrl=u=>/^https?:\/\//i.test(u||'')?u:'';
+async function jobWait(path,body){const {id}=await api(path,body||{});for(;;){await new Promise(r=>setTimeout(r,1500));const j=await api('/api/job/'+id);if(j.state=='running')continue;if(j.state=='error')throw new Error(j.error);return j.result}}
+const tap2=(b,fn)=>{b.onclick=()=>{if(b.textContent!='TAP AGAIN'){const t=b.textContent;b.dataset.t=t;b.textContent='TAP AGAIN';setTimeout(()=>{if(b.textContent=='TAP AGAIN')b.textContent=t},3000);return}b.textContent=b.dataset.t;fn()}};
+const tog=(id,v)=>{if(v!==undefined)$(id).classList.toggle('on',!!v);return $(id).classList.contains('on')};
+['tAuto','tOnly','tNews','nCc','nRd','nPrice'].forEach(i=>$(i).addEventListener('click',()=>$(i).classList.toggle('on')));
+
+// ---- CANDLES ----
+const CS={sym:'BTC/USDT',tf:'5m',data:null,fc:null};
+function drawC(){const cv=$('cch'),d=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(!w)return;cv.width=w*d;cv.height=h*d;const x=cv.getContext('2d');x.scale(d,d);x.clearRect(0,0,w,h);
+  const real=CS.data;if(!real)return;const all=real.concat(CS.fc||[]),lo=Math.min(...all.map(k=>k[3])),hi=Math.max(...all.map(k=>k[2])),pad=(hi-lo)*.06||1,y=v=>h-14-(v-lo+pad)/(hi-lo+2*pad)*(h-28),bw=w/all.length;
+  all.forEach((k,i)=>{const fc=i>=real.length,cc=k[4]>=k[1]?C.green:C.red,cx=i*bw+bw/2;x.strokeStyle=x.fillStyle=cc;x.lineWidth=1;x.beginPath();x.moveTo(cx,y(k[2]));x.lineTo(cx,y(k[3]));x.stroke();
+    const t=y(Math.max(k[1],k[4])),bh=Math.max(1,Math.abs(y(k[1])-y(k[4])));fc?x.strokeRect(cx-bw*.35,t,bw*.7,bh):x.fillRect(cx-bw*.35,t,bw*.7,bh)});
+  if(CS.fc&&CS.fc.length){const sx=real.length*bw;x.strokeStyle=C.blue;x.setLineDash([4,4]);x.beginPath();x.moveTo(sx,0);x.lineTo(sx,h);x.stroke();x.setLineDash([])}}
+async function cLoad(){sset('cst',`Loading ${CS.sym} ${CS.tf} candles...`,'busy');CS.fc=null;
+  try{const sym=CS.sym,tf=CS.tf,j=await api(`/api/pattern?sym=${encodeURIComponent(sym)}&tf=${encodeURIComponent(tf)}`);if(sym!=CS.sym||tf!=CS.tf)return;CS.data=j.c.slice(-60);drawC();
+    const l=j.latest;sset('cst',`${sym} ${tf} | latest CLOSED candle | ${j.n} loaded`);
+    $('cres').textContent=`Latest: ${l.pattern} (${l.bias}${l.strength?`, strength ${Math.round(l.strength*100)}%`:''})\n${l.detail}`}
+  catch(e){sset('cst','Candle download error: '+e.message,'err')}}
+const cReset=()=>{CS.fc=null;$('cbadge').style.color='';$('cbadge').textContent='ANALYSIS: press ANALYZE & PREDICT';cLoad()};
+$('cRe').onclick=cLoad;
+$('cAn').onclick=async()=>{sset('cst',`Pattern scan ${CS.sym} ${CS.tf}: detecting shapes & sketching next candles...`,'busy');
+  try{const j=await api('/api/pattern/analyze',{sym:CS.sym,tf:CS.tf});CS.data=j.c.slice(-60);CS.fc=j.forecast;drawC();
+    $('cbadge').style.color=j.side==1?C.green:j.side==-1?C.red:C.amber;
+    $('cbadge').textContent=`${j.word} | ${j.pattern} | strength ${Math.round(j.strength*100)}% | sketching ${j.n_ahead} candles`;
+    $('cres').textContent=`${j.pattern} (${j.bias}) | close ${fp(j.price)}\nPattern sketch end ~ ${fp(j.projected)} (${sgn(j.pct,3)}%) over next ${j.n_ahead} bars\n`+(j.also.length?`Also seen: ${j.also.join(' · ')}\n`:'')+'Pure candlestick-pattern shapes only — not trend/ML and not a guarantee.';
+    sset('cst',`${CS.sym} ${CS.tf} pattern forecast drawn (${j.n_ahead} hollow candles) · saved to history.`,'ok')}
+  catch(e){sset('cst','Analysis error: '+e.message,'err')}};
+
+// ---- HISTORY ----
+function hRender(j){const s=j.summary,jd=s.judged;
+  let t=`🤖 Bot score: ${s.score>=0?'+':''}${s.score}   (hits ${s.hits} / misses ${s.misses})\n${s.label}\nSaved here: ${s.saved}/${s.cap}   pending checks: ${s.pending}\n`;
+  t+=jd?`Judged: ${jd.ok}/${jd.n} correct (${jd.pct.toFixed(0)}%, CI ${jd.lo.toFixed(0)}-${jd.hi.toFixed(0)}%)  avg ${sgn(jd.avg,3)}%`:'No judged signals yet — press EVALUATE after each horizon ends.';
+  if(s.evaluating)t+='\nEvaluating open predictions…';$('hsum').textContent=t;
+  $('hcards').innerHTML=j.cards.length?j.cards.map(c=>`<div class="card" style="--c:${TONE[c.color]};font-size:12px"><b>${esc(c.head)}</b>${c.lines.map(l=>'<div>'+esc(l)+'</div>').join('')}<div style="color:${TONE[c.color]}">${esc(c.verdict)}</div></div>`).join(''):'<div class="m" style="text-align:center">No predictions yet: run PREDICT or ANALYZE.</div>'}
+async function hLoad(){try{hRender(await api('/api/history'));if($('hst').className.includes('err'))sset('hst','')}catch(e){sset('hst','History error: '+e.message,'err')}}
+$('hEv').onclick=async()=>{sset('hst','Evaluating open predictions...','busy');$('hEv').disabled=true;
+  try{const r=await jobWait('/api/history/evaluate');await hLoad();sset('hst',r.n?`Evaluated ${r.n} · bot ${r.gained>=0?'+':''}${r.gained} pts · score ${r.score>=0?'+':''}${r.score}`:'Nothing to evaluate yet (horizons still running).','ok')}
+  catch(e){sset('hst','Evaluate error: '+e.message,'err')}finally{$('hEv').disabled=false}};
+const hSend=what=>async()=>{try{await api('/api/history/send',{what});sset('hst','Queued for Telegram.','ok')}catch(e){sset('hst',e.message,'err')}};
+$('hLast').onclick=hSend('last');$('hSum').onclick=hSend('summary');
+tap2($('hClr'),async()=>{await api('/api/history/clear',{});hLoad();sset('hst','History cleared (bot score kept).','ok')});
+
+// ---- SETTINGS (Telegram) ----
+async function sLoad(){srcLoad();try{const j=await api('/api/settings');$('tChat').value=j.chat_id||'';tog('tAuto',j.auto);tog('tOnly',j.only);tog('tNews',j.news_alerts);
+  $('tTok').placeholder=j.has_token?`Token saved ${j.token_hint}${j.token_from_env?' (from server env)':''} — leave empty to keep`:'Bot token';
+  sset('tst',(j.has_token&&j.chat_id?'Telegram is configured.'+(j.msg?'  Last: '+j.msg:''):'Set BOTH bot token and chat ID, then SAVE.')+'\nStorage: '+((j.storage||{}).remote?'permanent (Upstash)'+(j.storage.error?' - SAVE ERROR '+j.storage.error:''):'TEMPORARY - erased on every deploy/restart; set the Upstash variables'));$('tst').style.whiteSpace='pre-line'}catch(e){sset('tst','Error: '+e.message,'err')}}
+const sBody=()=>({token:$('tTok').value.trim(),chat_id:$('tChat').value.trim(),auto:tog('tAuto'),only:tog('tOnly'),news_alerts:tog('tNews')});
+$('tSave').onclick=async()=>{try{await api('/api/settings',sBody());$('tTok').value='';await sLoad();sset('tst','Saved.','ok')}catch(e){sset('tst','Save error: '+e.message,'err')}};
+$('tFind').onclick=async()=>{sset('tst','Looking for your chat...','busy');try{const j=await api('/api/tg/find',{token:$('tTok').value.trim()});$('tChat').value=j.chat_id;sset('tst','Chat ID found. Press SAVE.','ok')}catch(e){sset('tst',e.message,'err')}};
+$('tTest').onclick=async()=>{sset('tst','Sending test...','busy');try{await api('/api/settings',sBody());$('tTok').value='';await api('/api/tg/test',{});sset('tst','Test message sent.','ok')}catch(e){sset('tst',e.message,'err')}};
+
+
+// ---- WARM-UP (data loaded at start) ----
+let warmT=null;
+async function warmPoll(){clearTimeout(warmT);
+  try{const w=await api('/api/warm'),el=$('warm');
+    if(w.state=='running'){el.textContent=`Loading market data: ${w.done}/${w.total} series (${w.source}) ${w.secs}s - the bot starts analysing when this is done`;warmT=setTimeout(warmPoll,1500)}
+    else if(w.state=='idle'){warmT=setTimeout(warmPoll,3000)}
+    else{el.textContent=`Market data ready: ${w.total} series from ${w.source} in ${w.secs}s`+(w.standin?` | STAND-IN: ${w.primary} is not answering`:'')+(w.errors&&w.errors.length?` - problems: ${w.errors.slice(0,3).join(', ')}`:'')}}
+  catch(e){warmT=setTimeout(warmPoll,5000)}}
+warmPoll();
+
+// ---- SETTINGS: data source ----
+let SRC=null;
+function srcNote(){const s=SRC&&SRC.list.find(x=>x.id==$('srcSel').value);$('srcNote').textContent=s?s.note:''}
+async function srcLoad(){try{SRC=await api('/api/source');
+  $('srcSel').innerHTML=SRC.list.filter(s=>s.candles).map(s=>`<option value="${s.id}">${esc(s.label)}</option>`).join('');$('srcSel').value=SRC.source;
+  $('srcPx').innerHTML='<option value="same">Same as candles</option>'+SRC.list.map(s=>`<option value="${s.id}">${esc(s.label)}${s.candles?'':' (price only)'}</option>`).join('');$('srcPx').value=SRC.price_source;
+  $('srcCustom').value=SRC.custom_url||'';$('srcCmc').placeholder=SRC.has_cmc_key?`Key saved ${SRC.cmc_hint} - leave empty to keep`:'API key (optional)';
+  tog('srcFb',SRC.fallback);srcNote();sset('srcSt',`Now using: candles from ${SRC.health.active}${SRC.health.standin?' (stand-in, '+SRC.source+' is not answering)':''}, prices from ${SRC.price_source=='same'?SRC.source:SRC.price_source}.`+(SRC.health.log.length?' | '+SRC.health.log.slice(-2).join(' | '):''))}
+  catch(e){sset('srcSt','Source error: '+e.message,'err')}}
+$('srcSel').onchange=srcNote;$('srcFb').addEventListener('click',()=>$('srcFb').classList.toggle('on'));
+$('srcSave').onclick=async()=>{sset('srcSt','Saving...','busy');
+  try{SRC=await api('/api/source',{source:$('srcSel').value,price_source:$('srcPx').value,fallback:tog('srcFb'),custom_url:$('srcCustom').value.trim(),cmc_key:$('srcCmc').value.trim()});
+    $('srcCmc').value='';await srcLoad();sset('srcSt','Saved. If the candle source changed, the new history is loading now (see the line under PREDICT).','ok');warmPoll()}
+  catch(e){sset('srcSt','Save error: '+e.message,'err')}};
+$('srcTest').onclick=async()=>{const ids=[...new Set([$('srcSel').value,$('srcPx').value=='same'?null:$('srcPx').value].filter(Boolean))];let out=[],bad=false;
+  for(const id of ids){sset('srcSt','Testing '+id+'...','busy');
+    try{const r=await api('/api/source/test',{source:id});if(!r.ok)bad=true;
+      out.push((r.ok?'✓ ':'✗ ')+id+': '+(r.price!=null?`BTC price ${fp(r.price)} (${r.ms.price} ms)`:'no price')+(r.candles!=null?` · ${r.candles} candles (${r.ms.candles} ms)`:'')+(r.last?` · last candle ${new Date(r.last).toISOString().slice(0,16).replace('T',' ')} UTC`:'')+(r.aligned===false?' · WARNING: candle times are not on UTC hours':'')+(r.errors.length?'\n   '+r.errors.join('\n   '):''))}
+    catch(e){bad=true;out.push('✗ '+id+': '+e.message)}}
+  sset('srcSt',out.join('\n'),bad?'err':'ok');$('srcSt').style.whiteSpace='pre-line'};
+
+// ---- SENTIMENT ----
+const NS={f:'ALL'};
+async function nLoad(){try{const j=await api(`/api/news?filter=${encodeURIComponent(NS.f)}&price_only=${tog('nPrice')?1:0}`);
+  $('nBadges').innerHTML=j.badges.map(b=>`<button class="pill${b.k==NS.f?' on':''}" data-k="${b.k}" style="--c:${TONE[b.c]};min-width:78px;font-size:11px">${b.k}<br>${b.n?b.label+' '+b.val:'—'}</button>`).join('');
+  $('nBadges').querySelectorAll('button').forEach(b=>b.onclick=()=>{NS.f=b.dataset.k;nLoad()});
+  sset('nst',`${j.items.length} items  |  ${j.fng||''}\n${j.info||''}`.trim(),j.busy?'busy':'');$('nst').style.whiteSpace='pre-line';
+  $('nCards').innerHTML=j.items.length?j.items.map(i=>{const u=safeUrl(i.url),t=u?`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>`:`<b>${esc(i.title)}</b>`;
+    return `<div class="card" style="--c:${TONE[i.c]};font-size:12.5px"><div class="m">${esc(i.src)}  |  ${esc(i.ago)}</div>${t}${i.coins.map(c=>`<div style="color:${TONE[c.c]};font-size:11.5px"><b>${esc(c.coin)}: ${esc(c.label)} ${c.pct}%</b> <span class="why">${esc(c.why)}</span></div>`).join('')}</div>`}).join(''):'<div class="m" style="text-align:center;padding:14px">No matching items yet. Press REFRESH (the server needs a minute on first start).</div>'}
+  catch(e){sset('nst','News error: '+e.message,'err')}}
+$('nPrice').addEventListener('click',nLoad);
+$('nRef').onclick=async()=>{sset('nst','Fetching news, Reddit, Telegram...','busy');try{await api('/api/news/refresh',{});setTimeout(nLoad,6000);setTimeout(nLoad,15000)}catch(e){sset('nst',e.message,'err')}};
+$('nSrc').onclick=async()=>{const p=$('nPanel');p.hidden=!p.hidden;if(!p.hidden){try{const j=await api('/api/news/sources');$('nRss').value=j.rss;$('nTg').value=j.tg;tog('nCc',j.cc);tog('nRd',j.reddit);$('nXu').value=j.x_users;$('nXt').placeholder=j.has_x_token?'X token saved — leave empty to keep':'X API Bearer Token (optional)'}catch(e){sset('nst',e.message,'err')}}};
+$('nSave').onclick=async()=>{try{await api('/api/news/sources',{rss:$('nRss').value,tg:$('nTg').value,cc:tog('nCc'),reddit:tog('nRd'),x_token:$('nXt').value.trim(),x_users:$('nXu').value});$('nXt').value='';$('nPanel').hidden=true;sset('nst','Sources saved. Refreshing...','busy');setTimeout(nLoad,8000)}catch(e){sset('nst','Could not save sources: '+e.message,'err')}};
+
+(async()=>{while(!cfg)await new Promise(r=>setTimeout(r,200));
+  pills($('cCoins'),cfg.symbols.map(s=>({k:s,t:s.split('/')[0]})),()=>CS.sym,k=>CS.sym=k,cReset);
+  pills($('cTfs'),(cfg.candle_tfs||['5m','15m','1h','4h','1d']).map(t=>({k:t,t:t.toUpperCase()})),()=>CS.tf,k=>CS.tf=k,cReset)})();
+addEventListener('resize',()=>{if(!$('pg-candle').hidden)drawC()});
+
+// ================= LANGUAGE (EN / فارسی) =================
+// The page is written in English. In Persian mode every text the page shows (also texts that come from the server)
+// is translated on the fly by this table. Numbers, coin names and tickers stay as they are.
+const LANG=(()=>{try{return localStorage.getItem('lang')||'fa'}catch(e){return 'fa'}})();
+const FA_RX=[ // [regex, replacement] - for texts with numbers inside (applied first)
+ [/Loading market data: (\d+)\/(\d+) series \((\w+)\) ([\d.]+)s - the bot starts analysing when this is done/g,'دانلود داده بازار: $1 از $2 سری ($3) $4 ثانیه - بعد از اتمام، ربات تحلیل را شروع می‌کند'],
+ [/Market data ready: (\d+) series from (\w+) in ([\d.]+)s/g,'داده بازار آماده است: $1 سری از $2 در $3 ثانیه'],
+ [/STAND-IN: (\w+) is not answering/g,'جایگزین فعال: $1 پاسخ نمی‌دهد'],
+ [/- problems: /g,'- مشکل‌ها: '],
+ [/(\d+)\/(\d+) coins done/g,'$1 از $2 ارز انجام شد'],
+ [/today (\d+) trades/g,'امروز $1 معامله'],
+ [/today: (\d+) trades/g,'امروز: $1 معامله'],
+ [/open (\d+)\/(\d+)/g,'باز $1 از $2'],
+ [/(\w+) in (\d+:\d+|\d+h\d+)/g,'$1 تا $2 دیگر'],
+ [/analysed in ([\d.]+)s/g,'تحلیل در $1 ثانیه'],
+ [/(\d+)s ago/g,'$1 ثانیه پیش'],[/(\d+)m ago/g,'$1 دقیقه پیش'],[/([\d.]+)h ago/g,'$1 ساعت پیش'],
+ [/P\(win\) (\d+)% vs break-even (\d+)%/g,'شانس برد $1٪ در برابر سر‌به‌سر $2٪'],
+ [/P\(win\) (\d+)% > break-even (\d+)%/g,'شانس برد $1٪ > سر‌به‌سر $2٪'],
+ [/P\(win\) (\d+)%/g,'شانس برد $1٪'],
+ [/P up (\d+)% \/ down (\d+)%/g,'احتمال بالا $1٪ / پایین $2٪'],
+ [/P up (\d+)%/g,'احتمال صعود $1٪'],[/P down (\d+)%/g,'احتمال نزول $1٪'],
+ [/win chance ([\d.]+)% vs break-even ([\d.]+)%/g,'شانس برد $1٪ در برابر سر‌به‌سر $2٪'],
+ [/break-even/g,'سر‌به‌سر'],
+ [/(\d+) candidate\(s\), (\d+) opened/g,'$1 کاندیدا، $2 باز شد'],
+ [/(\d+) candidate\(s\) · (\d+) opened/g,'$1 کاندیدا · $2 باز شد'],
+ [/(\w+) scan finished in ([\d.]+)s/g,'اسکن $1 در $2 ثانیه تمام شد'],
+ [/(\w+) candle closed - scanning /g,'کندل $1 بسته شد - اسکن: '],
+ [/(\w+) candles downloaded \(([\d.]+)s\)/g,'کندل‌های $1 دانلود شد ($2 ثانیه)'],
+ [/(\w+) analysed in ([\d.]+)s/g,'$1 در $2 ثانیه تحلیل شد'],
+ [/last scan: (\w+) took ([\d.]+)s/g,'آخرین اسکن: $1 در $2 ثانیه'],
+ [/Paper: opened (\d+), skipped (\d+)/g,'ربات: $1 باز شد، $2 رد شد'],
+ [/Paper account reset to ([\d,]+) USDT\./g,'حساب آزمایشی به $1 تتر بازنشانی شد.'],
+ [/Paper: closed (\d+) position\(s\) at market\./g,'ربات: $1 پوزیشن با قیمت بازار بسته شد.'],
+ [/Paper position opened on (\w+)/g,'پوزیشن آزمایشی روی $1 باز شد'],
+ [/Paper: not opened - /g,'ربات: باز نشد - '],
+ [/Trading style set to (\w+): /g,'استایل معاملاتی روی $1 تنظیم شد: '],
+ [/models cached: (\d+)/g,'مدل‌های ذخیره‌شده: $1'],
+ [/(\w+) ×(\d+)/g,'$1 ×$2'],
+ [/Judged: (\d+)\/(\d+) correct/g,'قضاوت‌شده: $1 از $2 درست'],
+ [/Evaluated (\d+)/g,'ارزیابی شد: $1'],
+ [/(\d+) items/g,'$1 خبر'],
+ [/Testing (\w+)/g,'در حال تست $1'],
+ [/BTC price /g,'قیمت BTC '],[/(\d+) candles/g,'$1 کندل'],[/last candle /g,'آخرین کندل '],
+ [/Token saved /g,'توکن ذخیره شد '],[/Key saved /g,'کلید ذخیره شد '],
+ [/Now using: candles from (\w+)( \(stand-in, (\w+) is not answering\))?, prices from (\w+)\./g,(m,a,b,c,d)=>`اکنون: کندل از ${a}`+(b?` (جایگزین، ${c} پاسخ نمی‌دهد)`:'')+`، قیمت از ${d}.`],
+ [/position already open on (\w+)/g,'روی $1 پوزیشن باز وجود دارد'],
+ [/(\w+) signal skipped: /g,'سیگنال $1 رد شد: '],
+ [/timeframe (\w+) paused: (\d+)\+ closed trades and it is losing money/g,'تایم‌فریم $1 متوقف شد: بیش از $2 معامله بسته و ضررده است'],
+ [/(\w+) scan stopped: /g,'اسکن $1 متوقف شد: '],
+ [/not opened - /g,'باز نشد - '],
+ [/no trade \(P up/g,'بدون معامله (احتمال بالا'],
+ [/ranking by score: /g,'رتبه‌بندی بر اساس امتیاز: '],
+ [/is not above the minimum ([\d.\-]+)% after paper costs/g,'بالاتر از حداقل $1٪ بعد از هزینه‌ها نیست'],
+ [/max drawdown ([\d.]+)% reached - press RESUME/g,'حداکثر افت سرمایه ($1٪) رسید - RESUME را بزن'],
+ [/daily loss limit ([\d.]+)% reached - resumes next UTC day/g,'حد ضرر روزانه ($1٪) رسید - روز بعد (UTC) ادامه می‌دهد'],
+ [/leverage ([\d.]+)x too high: liquidation/g,'اهرم $1x خیلی زیاد است: قیمت لیکوئید'],
+ [/is too close to stop/g,'خیلی نزدیک به حد ضرر است'],
+ [/position too small \(([\d.]+) USDT is below the minimum notional\)/g,'پوزیشن خیلی کوچک است ($1 تتر، کمتر از حداقل مجاز)'],
+ [/closed by /g,'بسته شد با '],
+ [/(\d+)s\b/g,'$1ث'],
+];
+const FA={ // phrases (longest first, whole words)
+ 'POOYA CRYPTO LAB':'آزمایشگاه کریپتو پویا','Choose a coin and timeframe.':'ارز و تایم‌فریم را انتخاب کن.',
+ 'ANALYSIS: press ANALYZE & PREDICT':'تحلیل: دکمه تحلیل و پیش‌بینی را بزن','ANALYZE & PREDICT':'تحلیل و پیش‌بینی',
+ 'Hollow candles after the blue line = pattern-only sketch of the next 2 bars (not guaranteed).':'کندل‌های توخالی بعد از خط آبی = طرح الگو برای ۲ کندل بعدی (تضمینی نیست).',
+ 'REFRESH':'بروزرسانی','Loading...':'در حال بارگذاری...','EVALUATE':'ارزیابی','SEND LAST':'ارسال آخرین','SEND SUMMARY':'ارسال خلاصه','CLEAR':'پاک کردن',
+ 'Trading bot (simulation)':'ربات معامله‌گر (شبیه‌سازی)','TRADING STYLE (how often it may trade; position size is unchanged)':'استایل معاملاتی (هرچه فعال‌تر، معامله بیشتر؛ حجم پوزیشن عوض نمی‌شود)',
+ 'RESET ACCOUNT':'بازنشانی حساب','BACKUP':'پشتیبان‌گیری','RESTORE':'بازیابی','TAP AGAIN':'دوباره بزن',
+ 'Data source (candles and prices)':'منبع داده (کندل و قیمت)',
+ 'Where the bot gets its candles and live prices.':'ربات کندل‌ها و قیمت زنده را از اینجا می‌گیرد.',
+ 'Candles of different sources are never mixed (each source has its own saved history).':'کندل‌های منابع مختلف هیچ‌وقت قاطی نمی‌شوند (هر منبع تاریخچهٔ خودش را دارد).',
+ 'Candles + model data':'کندل و داده مدل','Live price of open positions':'قیمت زنده پوزیشن‌های باز',
+ 'Custom URL (only for CUSTOM / when Tabdeal needs another address)':'آدرس دلخواه (فقط برای CUSTOM یا وقتی تبدیل آدرس دیگری می‌خواهد)',
+ 'CoinMarketCap API key (price only)':'کلید API کوین‌مارکت‌کپ (فقط قیمت)','API key (optional)':'کلید API (اختیاری)',
+ 'IF A SOURCE FAILS, SWITCH TO THE NEXT ONE AUTOMATICALLY':'اگر منبعی کار نکرد، خودکار برو سراغ بعدی',
+ 'SAVE SOURCE':'ذخیره منبع','TEST':'تست','Send predictions to a Telegram bot':'ارسال پیش‌بینی‌ها به ربات تلگرام',
+ '1) In Telegram message @BotFather, send /newbot and copy the token.':'۱) در تلگرام به @BotFather پیام بده، /newbot را بفرست و توکن را کپی کن.',
+ '2) Send any message (like /start) to your new bot.':'۲) به ربات جدیدت یک پیام (مثل /start) بفرست.',
+ '3) Paste the token below, press FIND ID, then SAVE and SEND TEST.':'۳) توکن را پایین بچسبان، FIND ID را بزن، بعد ذخیره و ارسال تست.',
+ 'Best practice on Render: set the environment variables TELEGRAM_TOKEN and TELEGRAM_CHAT_ID instead of typing the token here.':'بهترین روش در Render: به‌جای تایپ توکن اینجا، متغیرهای TELEGRAM_TOKEN و TELEGRAM_CHAT_ID را در Render بگذار.',
+ 'FIND ID':'پیدا کردن آیدی','AUTO-SEND WHEN SIGNAL CHANGES':'ارسال خودکار وقتی سیگنال عوض شد','ONLY SEND LONG / SHORT SIGNALS':'فقط سیگنال‌های لانگ / شورت',
+ 'SEND STRONG NEWS ALERTS':'ارسال هشدار خبرهای مهم','SAVE':'ذخیره','SEND TEST':'ارسال تست','Bot token':'توکن ربات',
+ 'PRICE ONLY':'فقط قیمت','SOURCES':'منابع','RSS feeds (one URL per line)':'فیدهای RSS (هر خط یک آدرس)',
+ 'Public Telegram channels (name only, one per line)':'کانال‌های عمومی تلگرام (فقط نام، هر خط یکی)','CRYPTOCOMPARE':'کریپتوکامپر','REDDIT':'ردیت',
+ 'Optional: X API bearer token + usernames (latest post of each, max 20)':'اختیاری: توکن X API + نام کاربری‌ها (آخرین پست هرکدام، حداکثر ۲۰)',
+ 'X API Bearer Token (optional)':'توکن X API (اختیاری)','SAVE & REFRESH':'ذخیره و بروزرسانی',
+ 'Sources are free except X. The model is a word-list heuristic: use it as one input, not as advice. The server refreshes the feed by itself every 5 minutes.':'منابع رایگان‌اند، به‌جز X. مدل فقط بر اساس فهرست کلمات است: یک ورودی کمکی ببین، نه توصیه. سرور هر ۵ دقیقه خودش بروز می‌کند.',
+ 'SCAN NOW':'اسکن فوری','CLOSE ALL':'بستن همه','RESUME':'ادامه','AUTO: ON':'خودکار: روشن','AUTO: OFF':'خودکار: خاموش','AUTO ON':'خودکار روشن','AUTO OFF':'خودکار خاموش',
+ 'Connecting to the bot...':'در حال اتصال به ربات...','OPEN POSITIONS (live prices)':'پوزیشن‌های باز (قیمت زنده)','LIVE FEED':'فید زنده',
+ '(tap a line for the details)':'(برای جزئیات روی هر خط بزن)','Waiting for events...':'منتظر رویداد...','CLOSED TRADES':'معاملات بسته‌شده','EQUITY CURVE':'منحنی سرمایه',
+ 'More: what the bot is analysing right now':'بیشتر: ربات الان چه چیزی را تحلیل می‌کند','WHAT IT IS ANALYSING':'در حال تحلیل','(tap a cell for details)':'(روی خانه بزن)',
+ 'WHAT BLOCKS TRADES RIGHT NOW':'چه چیزی جلوی معامله را می‌گیرد','CANDIDATES (passed the filters)':'کاندیداها (از فیلترها رد شدند)',
+ 'The bot looks at each coin 3 seconds after a candle closes, all coins at the same time.':'ربات ۳ ثانیه بعد از بسته شدن هر کندل، همهٔ ارزها را همزمان بررسی می‌کند.',
+ 'the model wants a trade':'مدل معامله می‌خواهد','Simulation only: no real orders are ever sent.':'فقط شبیه‌سازی: هیچ سفارش واقعی ارسال نمی‌شود.','Not financial advice.':'توصیهٔ مالی نیست.',
+ 'CANDLES':'کندل‌ها','HISTORY':'تاریخچه','SETTINGS':'تنظیمات','NEWS':'اخبار','TRADE':'ترید',
+ 'EQUITY':'سرمایه','RETURN':'بازده','WALLET':'کیف پول','UNREALIZED':'سود/زیان باز','TRADES':'معاملات','WIN RATE':'نرخ برد','PROFIT FACTOR':'پروفیت فکتور','MAX DD':'حداکثر افت','FEES':'کارمزد',
+ 'Trading-bot settings (leverage, fees, timeframes, risk, sensitivity, Telegram open/close alerts) are in the Trading bot section at the top of this page.':'تنظیمات ربات (اهرم، کارمزد، تایم‌فریم، ریسک، حساسیت، هشدار تلگرام) در بخش «ربات معامله‌گر» بالای همین صفحه‌اند.',
+ 'volatility is outside the normal range (too quiet or too wild)':'نوسان خارج از محدودهٔ عادی است (بازار خیلی آرام یا خیلی پرنوسان)',
+ 'expected move disagrees with the stronger side':'حرکت مورد انتظار با طرف قوی‌تر هم‌جهت نیست','signal conditions not met':'شرایط سیگنال برقرار نیست',
+ 'model confidence is below the top':'اطمینان مدل کمتر از برترین','% filter':'٪ فیلتر است','is too small versus trading costs':'نسبت به هزینه‌های معامله خیلی کوچک است',
+ 'target distance':'فاصلهٔ هدف','calibrated win chance':'شانس برد کالیبره‌شده','is below break-even':'کمتر از سر‌به‌سر است',
+ 'not enough edge':'مزیت کافی نیست','EV (paper)':'ارزش مورد انتظار','VOLATILITY':'نوسان','TARGET SIZE':'اندازه هدف','CONFIDENCE':'اطمینان','DIRECTION':'جهت','WIN CHANCE':'شانس برد','match':'هم‌جهت',
+ 'After a change the bot downloads the new source\'s history once. Save first, then press TEST.':'بعد از تغییر، ربات تاریخچهٔ منبع جدید را یک‌بار دانلود می‌کند. اول ذخیره کن، بعد تست را بزن.',
+ "After a change the bot downloads the new source's history once.":'بعد از تغییر، ربات تاریخچهٔ منبع جدید را یک‌بار دانلود می‌کند.','Save first, then press TEST.':'اول ذخیره کن، بعد تست را بزن.',
+ 'Why no trade:':'چرا معامله نشد:','market data':'داده بازار',
+ 'AUTO':'خودکار','CHANGE NAME':'تغییر نام','Paper trading lab - simulation only':'آزمایشگاه معامله آزمایشی - فقط شبیه‌سازی',
+ // bot settings
+ 'Changes apply from the next scan.':'تغییرات از اسکن بعدی اعمال می‌شود.','Pick at least one auto timeframe':'حداقل یک تایم‌فریم خودکار انتخاب کن',
+ 'Risk (position size per trade)':'ریسک (حجم پوزیشن در هر معامله)','Filter sensitivity (more sensitive = more trades)':'حساسیت فیلتر (حساس‌تر = معامله بیشتر)','Position sizing':'روش تعیین حجم',
+ 'Timeframe':'تایم‌فریم','Auto timeframes':'تایم‌فریم‌های خودکار','TELEGRAM ALERTS ON PAPER OPEN / CLOSE':'هشدار تلگرام هنگام باز و بسته شدن پوزیشن',
+ 'Leverage (x, isolated margin)':'اهرم (x، مارجین ایزوله)','Start balance USDT (applies on RESET)':'موجودی اولیه تتر (با بازنشانی اعمال می‌شود)',
+ 'Taker fee % (market entry, stop, time exit)':'کارمزد تیکر ٪ (ورود بازار، حد ضرر، خروج زمانی)','Maker fee % (take-profit limit)':'کارمزد میکر ٪ (حد سود)',
+ 'Slippage bps per market fill':'لغزش قیمت (bps) در هر معامله بازار','Stop slippage multiplier':'ضریب لغزش حد ضرر','Maintenance margin % (liquidation)':'مارجین نگهداری ٪ (لیکوئید)',
+ 'Default funding % per 8h (no data)':'فاندینگ پیش‌فرض ٪ هر ۸ ساعت (بدون داده)','Min expected value % (0 = only positive; negative = also take slightly negative)':'حداقل ارزش مورد انتظار ٪ (۰ = فقط مثبت؛ منفی = کمی منفی هم قبول)',
+ 'Max open positions':'حداکثر پوزیشن باز','Max new trades per UTC day':'حداکثر معامله جدید در روز (UTC)','Daily loss limit % (pauses entries)':'حد ضرر روزانه ٪ (ورود را متوقف می‌کند)',
+ 'Max drawdown % (pauses until RESUME)':'حداکثر افت سرمایه ٪ (تا زدن RESUME متوقف)','Margin % of equity (margin sizing only)':'مارجین ٪ از سرمایه (فقط حالت مارجین)',
+ 'Move stop to breakeven after +R (0 = off)':'انتقال حد ضرر به سر‌به‌سر بعد از +R (۰ = خاموش)','Trailing stop distance in R (0 = breakeven only)':'فاصله حد ضرر متحرک (R) (۰ = فقط سر‌به‌سر)',
+ 'Max hold x horizon while in profit (1 = no extension)':'حداکثر نگهداری (ضرب افق) در سود (۱ = بدون تمدید)',
+ 'CAREFUL: strict filters, slow timeframes (15m-4h), few trades.':'محتاط: فیلتر سخت، تایم‌فریم کند (۱۵ دقیقه تا ۴ ساعت)، معامله کم.',
+ 'BALANCED: normal filters, 15m-4h.':'متعادل: فیلتر معمولی، ۱۵ دقیقه تا ۴ ساعت.',
+ 'ACTIVE: relaxed filters, 5m-1h, up to 5 positions: clearly more trades.':'فعال: فیلتر ملایم، ۵ دقیقه تا ۱ ساعت، تا ۵ پوزیشن: معامله بیشتر.',
+ 'TURBO: loosest filters, 5m-1h, also takes slightly negative-EV signals: many trades, lower quality. Judge it by PROFIT FACTOR after 30+ trades.':'توربو: ملایم‌ترین فیلتر، ۵ دقیقه تا ۱ ساعت، سیگنال‌های کمی منفی هم قبول می‌شوند: معامله زیاد، کیفیت کمتر. بعد از ۳۰+ معامله با پروفیت فکتور قضاوت کن.',
+ 'Custom settings.':'تنظیمات دلخواه.','CAREFUL':'محتاط','BALANCED':'متعادل','ACTIVE':'فعال','TURBO':'توربو',
+ 'VERY STRICT':'خیلی سخت','STRICT':'سخت','NORMAL':'معمولی','RELAXED':'ملایم','LOOSE':'آزاد',
+ 'top-confidence share':'سهم بالاترین اطمینان','win-chance margin':'حاشیه شانس برد','target >=':'هدف ≥','costs':'هزینه‌ها','volatility':'نوسان',
+ 'Backup restored':'پشتیبان بازیابی شد','Bot error: ':'خطای ربات: ','Error: ':'خطا: ',
+ // live
+ 'idle (waiting for the next candle close)':'بیکار (منتظر بسته شدن کندل بعدی)','NOW: ':'الان: ','AUTO timeframe':'تایم‌فریم خودکار','high risk':'ریسک بالا','mid risk':'ریسک متوسط','low risk':'ریسک کم',
+ 'NO TRADE':'بدون معامله','LONG signal':'سیگنال لانگ','SHORT signal':'سیگنال شورت','no trade':'بدون معامله','not analysed yet':'هنوز تحلیل نشده','analysing':'در حال تحلیل',
+ 'LONG':'لانگ','SHORT':'شورت','need':'لازم','Nothing is blocking: waiting for the next scan.':'چیزی مانع نیست: منتظر اسکن بعدی.',
+ 'Loosen it with a more active TRADING STYLE (ACTIVE or TURBO) or add faster timeframes (5m) in SETTINGS > Trading bot.':'برای ملایم‌تر شدن، استایل فعال‌تر (ACTIVE یا TURBO) را انتخاب کن یا تایم‌فریم سریع‌تر (5m) اضافه کن: تنظیمات > ربات معامله‌گر.',
+ 'No open positions.':'پوزیشن بازی نیست.','Nothing yet: turn AUTO on or press SCAN NOW.':'هنوز چیزی نیست: خودکار را روشن کن یا اسکن فوری بزن.',
+ 'WAITING FOR THE NEXT CANDLE':'منتظر کندل بعدی','AUTO IS OFF':'خودکار خاموش است','live':'زنده','offline':'آفلاین',
+ 'thinking about':'در حال بررسی','coins done':'ارز انجام شد','equity':'سرمایه','unrealized':'سود/زیان باز','stop':'حد ضرر','now':'الان','target':'هدف','entry':'ورود',
+ 'time left':'زمان باقی‌مانده','past horizon':'از افق گذشته','stop is trailing (profit protected)':'حد ضرر متحرک است (سود محافظت می‌شود)',
+ 'candidate(s)':'کاندیدا','opened':'باز شد','took':'طول کشید','why:':'دلیل:','hold':'نگهداری','score':'امتیاز',
+ 'LOADING CANDLES':'دانلود کندل','ANALYSING':'تحلیل','LOADING':'بارگذاری','SCAN':'اسکن','SCANNING':'اسکن',
+ 'Paper error: ':'خطای ربات: ','Paper auto-trade ON':'معامله خودکار روشن شد','Paper auto-trade OFF (open positions are still managed)':'معامله خودکار خاموش شد (پوزیشن‌های باز همچنان مدیریت می‌شوند)',
+ 'Paper: scanning all coins now...':'ربات: در حال اسکن همهٔ ارزها...','Paper: a scan is already running.':'ربات: یک اسکن در حال اجراست.','Paper: entries resumed.':'ربات: ورودها ادامه یافت.','Paper settings saved.':'تنظیمات ربات ذخیره شد.',
+ 'loading 5m candles':'دانلود کندل 5m','loading 15m candles':'دانلود کندل 15m','loading 30m candles':'دانلود کندل 30m','loading 1h candles':'دانلود کندل 1h','loading 4h candles':'دانلود کندل 4h',
+ 'LOADING CANDLES':'دانلود کندل‌ها',
+ // events and reasons
+ 'INFO':'اطلاع','CANDIDATE':'کاندیدا','REJECT':'رد','PICK':'انتخاب','MANAGE':'مدیریت','ERROR':'خطا','OPEN':'باز شد','CLOSE':'بسته شد',
+ 'no signal':'سیگنال نیست','max open positions reached':'به حداکثر پوزیشن باز رسیدی','max trades per day reached':'به حداکثر معامله روزانه رسیدی',
+ 'halted: ':'متوقف: ','signal horizon is already over':'افق سیگنال تمام شده','signal is stale (entry would come too late)':'سیگنال کهنه است (ورود دیر می‌شود)',
+ 'price already moved against the signal':'قیمت از قبل خلاف سیگنال رفته','price already moved half-way to the target (too late)':'قیمت نیمه‌راه هدف رفته (دیر شده)',
+ 'invalid stop/target distance':'فاصله حد ضرر/هدف نامعتبر','maintenance margin is too high for this leverage':'مارجین نگهداری برای این اهرم زیاد است',
+ 'liquidation':'لیکوئید','Run PREDICT first (it must be LONG or SHORT), then press TRADE LAST.':'اول پیش‌بینی کن.',
+ 'data error: ':'خطای داده: ','Candle download error: ':'خطای دانلود کندل: ','Analysis error: ':'خطای تحلیل: ','History error: ':'خطای تاریخچه: ','Evaluate error: ':'خطای ارزیابی: ','Save error: ':'خطای ذخیره: ','Source error: ':'خطای منبع: ','News error: ':'خطای اخبار: ',
+ 'Could not save sources: ':'ذخیره منابع ممکن نشد: ','not switched - ':'تغییر نکرد - ',
+ // candles / history / settings
+ 'No judged signals yet — press EVALUATE after each horizon ends.':'هنوز سیگنال قضاوت‌شده‌ای نیست — بعد از پایان هر افق، ارزیابی را بزن.',
+ 'Evaluating open predictions...':'در حال ارزیابی پیش‌بینی‌های باز...','Queued for Telegram.':'برای تلگرام در صف قرار گرفت.','History cleared (bot score kept).':'تاریخچه پاک شد (امتیاز ربات حفظ شد).',
+ 'Set BOTH bot token and chat ID, then SAVE.':'هم توکن و هم آیدی چت را بگذار، بعد ذخیره کن.','Storage: ':'ذخیره‌سازی: ','permanent (Upstash)':'دائمی (Upstash)',
+ 'TEMPORARY - erased on every deploy/restart; set the Upstash variables':'موقت - با هر دیپلوی/ریستارت پاک می‌شود؛ متغیرهای Upstash را بگذار',' - SAVE ERROR ':' - خطای ذخیره ',
+ 'Looking for your chat...':'در حال پیدا کردن چت تو...','Chat ID found. Press SAVE.':'آیدی چت پیدا شد. ذخیره را بزن.','Sending test...':'در حال ارسال تست...','Test message sent.':'پیام تست ارسال شد.',
+ 'leave empty to keep':'برای نگه‌داشتن خالی بگذار','from server env':'از تنظیمات سرور',
+ 'Saved. If the candle source changed, the new history is loading now (see the line under PREDICT).':'ذخیره شد. اگر منبع کندل عوض شده، تاریخچهٔ جدید همین الان در حال دانلود است (خط بالای صفحه ترید).',
+ 'Saving...':'در حال ذخیره...','Fetching news, Reddit, Telegram...':'در حال دریافت اخبار، ردیت و تلگرام...','Sources saved. Refreshing...':'منابع ذخیره شد. در حال بروزرسانی...',
+ 'Evaluating open predictions…':'در حال ارزیابی پیش‌بینی‌های باز…','Loading':'در حال بارگذاری',
+ 'Latest:':'آخرین:','latest CLOSED candle':'آخرین کندل بسته‌شده','loaded':'بارگذاری شد','strength':'قدرت','sketching':'ترسیم','candles':'کندل',
+ 'Also seen:':'همچنین دیده شد:','Pure candlestick-pattern shapes only — not trend/ML and not a guarantee.':'فقط شکل الگوهای کندلی — نه روند/یادگیری ماشین و نه تضمین.',
+ 'Pattern scan':'اسکن الگو','detecting shapes & sketching next candles':'تشخیص الگو و طرح کندل‌های بعدی','Pattern sketch end':'پایان طرح الگو','over next':'در','bars':'کندل بعدی',
+ 'Bot score:':'امتیاز ربات:','hits':'درست','misses':'اشتباه','Saved here:':'ذخیره‌شده:','pending checks:':'بررسی‌های در انتظار:','Judged:':'قضاوت‌شده:','correct':'درست',
+ 'Hide':'پنهان','Show':'نمایش'};
+const FA_KEYS=Object.keys(FA).sort((a,b)=>b.length-a.length);
+const FA_KEY_RX=FA_KEYS.map(k=>{const e=k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return [new RegExp((/^\w/.test(k)?'\\b':'')+e+(/\w$/.test(k)?'\\b':''),'g'),FA[k]]});
+function faT(s){if(!/[A-Za-z]{2,}/.test(s))return s;let o=s;for(const [r,t] of FA_RX)o=o.replace(r,t);for(const [r,t] of FA_KEY_RX)o=o.replace(r,t);return o}
+if(LANG=='fa'){
+  document.documentElement.lang='fa';document.documentElement.dir='rtl';
+  const st=document.createElement('style');st.textContent=`html,body{font-family:Vazirmatn,Tahoma,Roboto,system-ui,sans-serif}
+  #drawer{direction:rtl}#drawer button.it{text-align:right}canvas,svg,.pb,.pbar,.gt,.in,textarea,input,code{direction:ltr}.in,textarea,input{text-align:left}.gt td,.gt th{direction:rtl}.ev,.card,.status,.m,.s,.dl{text-align:right}
+  .gt td.cn{text-align:left}nav button{font-size:10.5px}`;document.head.appendChild(st);
+  let busy=false;
+  const tr=n=>{if(n.nodeType==3){const v=n.nodeValue,t=faT(v);if(t!==v)n.nodeValue=t}
+    else if(n.nodeType==1&&!/^(SCRIPT|STYLE|TEXTAREA)$/.test(n.tagName)){
+      for(const a of ['placeholder','title']){const v=n.getAttribute&&n.getAttribute(a);if(v){const t=faT(v);if(t!==v)n.setAttribute(a,t)}}
+      if(n.tagName=='OPTION'&&0)return;n.childNodes.forEach(tr)}};
+  const run=muts=>{if(busy)return;busy=true;try{if(!muts)tr(document.body);else muts.forEach(m=>{if(m.type=='characterData')tr(m.target);else m.addedNodes.forEach(tr)})}finally{busy=false}};
+  new MutationObserver(run).observe(document.body,{childList:true,subtree:true,characterData:true});
+  addEventListener('DOMContentLoaded',()=>run());run();
+}
+function langBtn(){const b=document.createElement('button');b.className='pill';b.textContent=LANG=='fa'?'EN':'فارسی';
+  b.style.cssText='position:absolute;top:10px;'+(LANG=='fa'?'left':'right')+':10px;flex:none;padding:6px 12px;font-size:12px;z-index:5';
+  b.onclick=()=>{try{localStorage.setItem('lang',LANG=='fa'?'en':'fa')}catch(e){}location.reload()};document.body.appendChild(b)}
+langBtn();
+
+{let t0='L';try{t0=localStorage.getItem('tab')||'L'}catch(e){}if(!PG[t0])t0='L';showTab(t0)}
+</script></body></html>
