@@ -86,7 +86,7 @@ class PaperTrader:
 
     def save_state(self):
         with self.lock:
-            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin}
+            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side}
             directory = os.path.dirname(os.path.abspath(self.STATE_FILE))
             temp_path = None
             try:
@@ -116,6 +116,7 @@ class PaperTrader:
         self.buy_price = {c: 0.0 for c in self.COINS}
         self.highest_price = {c: 0.0 for c in self.COINS}
         self.history = {c: [] for c in self.COINS}
+        self.side = {c: 1 for c in self.COINS}
         self.trades = []
         self.loop_count = 0
         self.position_leverage = {c: 3.0 for c in self.COINS}
@@ -129,6 +130,7 @@ class PaperTrader:
             if not isinstance(data, dict): return
             self.cash.update(data.get('cash', {}))
             self.holdings.update(data.get('holdings', {}))
+            self.side.update(data.get('side', {}))
             self.buy_price.update(data.get('buy_price', {}))
             self.highest_price.update(data.get('highest_price', {}))
             self.history.update({c: list(data.get('history', {}).get(c, []))[-self.HISTORY_LIMIT:] for c in self.COINS})
@@ -392,27 +394,40 @@ class PaperTrader:
         return max(0.0, entry - base)
 
     def take_profit_price(self, coin):
-        """Hard take-profit: entry + TP_R * risk (includes fee buffer so net is more likely green)."""
+        """Take-profit at TP_R * risk from entry, plus fee buffer (below entry for shorts)."""
         entry = float(self.buy_price.get(coin, 0.0) or 0.0)
         risk = self.risk_per_unit(coin)
         if entry <= 0 or risk <= 0:
             return None
-        # Add a small fee buffer so TP is beyond pure R target
-        return entry + self.TP_R * risk + entry * self.FEE_BUFFER_PCT
+        return entry + self.side[coin] * (self.TP_R * risk + entry * self.FEE_BUFFER_PCT)
 
     def effective_stop_price(self, coin):
-        """Initial stop from entry/leverage, raised to breakeven after +BREAKEVEN_R of risk."""
+        """Initial stop from entry/leverage, moved to breakeven after +BREAKEVEN_R of risk."""
         entry = float(self.buy_price.get(coin, 0.0) or 0.0)
         if entry <= 0:
             return None
-        lev = float(self.position_leverage.get(coin, self.LEVERAGE) or self.LEVERAGE)
-        base = self.stop_price(entry, lev)
-        risk = entry - base
-        high = float(self.highest_price.get(coin, entry) or entry)
-        if risk > 0 and high >= entry + self.BREAKEVEN_R * risk:
-            # breakeven plus tiny fee buffer so a flat stop does not lose to fees alone
-            return max(base, entry * (1.0 + self.FEE_BUFFER_PCT * 0.5))
-        return base
+        d = self.side[coin]
+        risk = self.risk_per_unit(coin)
+        best = float(self.highest_price.get(coin) or entry)  # lowest price for shorts
+        if risk > 0 and d * (best - entry) >= self.BREAKEVEN_R * risk:
+            return entry * (1.0 + d * self.FEE_BUFFER_PCT * 0.5)
+        return entry - d * risk
+
+    def track_best(self, coin, price):
+        best = float(self.highest_price.get(coin) or price)
+        self.highest_price[coin] = max(best, price) if self.side[coin] > 0 else min(best, price)
+
+    def price_exit(self, coin, price):
+        """Stop-loss / take-profit reason for an open position, or None."""
+        d, entry = self.side[coin], float(self.buy_price[coin])
+        stop, tp = self.effective_stop_price(coin), self.take_profit_price(coin)
+        if stop is not None and d * (price - stop) <= 0:
+            if d * (stop - entry) >= entry * self.FEE_BUFFER_PCT * 0.25:
+                return 'Breakeven stop (protected after +1R run)'
+            return f'Stop loss ({self.stop_distance_fraction(self.position_leverage[coin]):.2%} from entry)'
+        if tp is not None and d * (price - tp) >= 0:
+            return f'Take-profit hit (+{self.TP_R:g}R target)'
+        return None
 
     def position_snapshot(self, coin, price=None):
         """Open-position stats for UI: entry, stop, TP, unrealized net after estimated fees."""
@@ -426,14 +441,14 @@ class PaperTrader:
             px = float(price if price is not None else self.last_prices.get(coin, entry) or entry)
             stop = self.effective_stop_price(coin)
             tp = self.take_profit_price(coin)
-            gross = (px - entry) * qty
+            gross = self.side[coin] * (px - entry) * qty
             # estimate remaining exit fee on notional; entry fees already paid
             exit_fee_est = qty * px * self.TRADE_FEE_PCT
             entry_fees = float(self.position_entry_fees.get(coin, 0.0) or 0.0)
             net = gross - entry_fees - exit_fee_est
             net_pct = (net / margin * 100.0) if margin else 0.0
             return {
-                'coin': self.COINS[coin]['symbol'], 'id': coin, 'qty': qty, 'entry': entry, 'price': px,
+                'coin': self.COINS[coin]['symbol'], 'id': coin, 'side': 'LONG' if self.side[coin] > 0 else 'SHORT', 'qty': qty, 'entry': entry, 'price': px,
                 'stop': stop, 'tp': tp, 'lev': lev, 'margin': margin, 'gross': gross, 'net': net,
                 'net_pct': net_pct, 'entry_fees': entry_fees, 'exit_fee_est': exit_fee_est,
                 'high': float(self.highest_price.get(coin, entry) or entry),
@@ -449,43 +464,36 @@ class PaperTrader:
                 return
             quantity = self.holdings[coin]
             if quantity > 0:
-                entry = float(self.buy_price[coin])
-                self.highest_price[coin] = max(float(self.highest_price.get(coin, 0.0) or 0.0), price)
-                reason = None
-                stop_px = self.effective_stop_price(coin)
-                tp_px = self.take_profit_price(coin)
-                # Net edge after fees: need price above entry*(1+fee buffer) to count as profit
-                in_profit = price >= entry * (1.0 + self.FEE_BUFFER_PCT)
-
-                # 1) Hard stop / breakeven stop
-                if stop_px is not None and price <= stop_px:
-                    if stop_px >= entry * (1.0 + self.FEE_BUFFER_PCT * 0.25):
-                        reason = 'Breakeven stop (protected after +1R run)'
-                    else:
-                        reason = (f'Stop loss ({self.stop_distance_fraction(self.position_leverage.get(coin, self.LEVERAGE)):.2%} '
-                                  f'from entry)')
-                # 2) Take-profit target (+TP_R) — main planned exit
-                elif tp_px is not None and price >= tp_px:
-                    reason = f'Take-profit hit (+{self.TP_R:g}R target)'
-                # 3) RSI / MACD exits ONLY if trade is already green (never force a loss via RSI)
-                elif in_profit and rsi >= self.RSI_EXIT:
-                    reason = f'RSI exit in profit (>= {self.RSI_EXIT:g})'
-                elif in_profit and macd < macd_signal and rsi >= self.RSI_MACD_EXIT_MIN:
-                    reason = 'MACD exit in profit'
+                d, entry = self.side[coin], float(self.buy_price[coin])
+                self.track_best(coin, price)
+                reason = self.price_exit(coin, price)
+                in_profit = d * (price - entry) >= entry * self.FEE_BUFFER_PCT
+                # Indicator exits only when already in profit (mirrored for shorts)
+                if not reason and in_profit:
+                    if (rsi >= self.RSI_EXIT) if d > 0 else (rsi <= 100 - self.RSI_EXIT):
+                        reason = 'RSI exit in profit'
+                    elif (macd < macd_signal and rsi >= self.RSI_MACD_EXIT_MIN) if d > 0 else (
+                            macd > macd_signal and rsi <= 100 - self.RSI_MACD_EXIT_MIN):
+                        reason = 'MACD exit in profit'
                 if reason:
                     self.close_position(coin, price, reason)
                     return
 
             current_time = time.time()
-            if (rsi <= 30 and macd > macd_signal and self.cash[coin] > self.MIN_SPEND_USD
+            # LONG: oversold + bullish MACD. SHORT: overbought + bearish MACD.
+            signal = 1 if rsi <= 30 and macd > macd_signal else -1 if rsi >= 70 and macd < macd_signal else 0
+            if quantity > 0 and signal != self.side[coin]:
+                signal = 0  # never add against an open position
+            if (signal and self.cash[coin] > self.MIN_SPEND_USD
                     and current_time - self.last_buy_time.get(coin, 0.0) >= self.BUY_COOLDOWN_SECONDS):
                 prior = self.history[coin][-11:-1]
-                dca_multiplier = self.DCA_MULTIPLIER if prior and price < min(prior) else 1.0
+                extreme = prior and (price < min(prior) if signal > 0 else price > max(prior))
+                dca_multiplier = self.DCA_MULTIPLIER if extreme else 1.0
                 # Do not DCA if already underwater past half-stop — wait for stop or recovery
                 if quantity > 0:
                     stop_px = self.effective_stop_price(coin)
                     entry = float(self.buy_price[coin])
-                    if stop_px and entry > stop_px and price < entry - 0.5 * (entry - stop_px):
+                    if stop_px and signal * (entry - stop_px) > 0 and signal * (entry - price) > 0.5 * signal * (entry - stop_px):
                         return
                 allocation_pct = min(max(float(self.ALLOCATION_PCT), 0.0), 1.0)
                 buffer_pct = min(max(float(self.MIN_CASH_BUFFER_PCT), 0.0), 1.0)
@@ -513,6 +521,8 @@ class PaperTrader:
                 self.holdings[coin] = total_quantity
                 self.position_leverage[coin] = total_quantity * self.buy_price[coin] / total_margin
                 if old_quantity <= 0:
+                    self.side[coin] = signal
+                    self.highest_price[coin] = price
                     self.position_entry_time[coin] = current_time
                     self.position_entry_fees[coin] = 0.0
                 self.position_entry_fees[coin] += entry_fee
@@ -522,9 +532,8 @@ class PaperTrader:
                     # numerical guard
                     self.cash[coin] = 0.0
                 self.last_buy_time[coin] = current_time
-                self.highest_price[coin] = max(float(self.highest_price.get(coin, 0.0) or 0.0), price)
+                self.track_best(coin, price)
                 # reason kept for clarity / future UI; opens are not listed as closed trades
-                _ = f'RSI <= 30 + bullish MACD; DCA sizing x{dca_multiplier:g}'
 
     def update_market(self, prices):
         """Apply live prices and enforce stop losses on every successful quote cycle."""
@@ -541,23 +550,10 @@ class PaperTrader:
                 leverage = self.position_leverage.get(coin, self.LEVERAGE)
                 # Stop + take-profit must work every tick (even before RSI/MACD warm-up)
                 if quantity > 0 and entry > 0:
-                    self.highest_price[coin] = max(float(self.highest_price.get(coin, 0.0) or 0.0), price)
-                    threshold = self.effective_stop_price(coin)
-                    tp_px = self.take_profit_price(coin)
-                    if threshold is not None and price <= threshold:
-                        if threshold >= float(entry) * (1.0 + self.FEE_BUFFER_PCT * 0.25):
-                            reason = 'Breakeven stop (protected after +1R run)'
-                        else:
-                            reason = (f'Stop loss ({self.stop_distance_fraction(self.position_leverage.get(coin, self.LEVERAGE)):.2%} from entry)')
-                        if self.close_position(coin, price, reason):
-                            self.stop_alert = f"{self.COINS[coin]['symbol']} STOP at ${price:,.6f}"
-                    elif tp_px is not None and price >= tp_px:
-                        if self.close_position(coin, price, f'Take-profit hit (+{self.TP_R:g}R target)'):
-                            self.stop_alert = f"{self.COINS[coin]['symbol']} TP at ${price:,.6f}"
-                    elif threshold is not None:
-                        distance_pct = (float(entry) - float(threshold)) / float(entry) if entry else 0.0
-                        self.stop_alert = (f"{self.COINS[coin]['symbol']} SL ${threshold:,.6f} | "
-                                           f"TP ${(tp_px or 0):,.6f} | live ${price:,.6f}")
+                    self.track_best(coin, price)
+                    reason = self.price_exit(coin, price)
+                    if reason:
+                        self.close_position(coin, price, reason)
                 self.history[coin].append(price)
                 self.history[coin] = self.history[coin][-self.HISTORY_LIMIT:]
                 if self.history[coin] and self.calculate_rsi(self.history[coin], period=self.RSI_PERIOD) is not None:
@@ -573,7 +569,7 @@ class PaperTrader:
             leverage = max(float(self.position_leverage.get(coin, self.LEVERAGE)), 1e-12)
             entry = float(self.buy_price.get(coin, 0.0))
             margin = quantity * entry / leverage
-            pnl = (price - entry) * quantity
+            pnl = self.side[coin] * (price - entry) * quantity
             exit_fee = quantity * price * self.TRADE_FEE_PCT
             entry_fees = float(self.position_entry_fees.get(coin, 0.0))
             margin = float(self.position_margin.get(coin, margin) or margin)
@@ -582,7 +578,7 @@ class PaperTrader:
             close_dt = datetime.now()
             opened = float(self.position_entry_time.get(coin, 0.0))
             opened_dt = datetime.fromtimestamp(opened) if opened else close_dt
-            trade = {'id': time.time_ns(), 'time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'close_time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'open_time': opened_dt.strftime('%Y-%m-%d %H:%M:%S'), 'coin': self.COINS[coin]['symbol'], 'quantity': quantity, 'buy_price': entry, 'sell_price': price, 'used_margin': margin, 'gross_pnl': pnl, 'entry_fees': entry_fees, 'exit_fee': exit_fee, 'total_fees': entry_fees + exit_fee, 'net_pnl': net_pnl, 'net_pnl_pct': (net_pnl / margin * 100.0) if margin else 0.0, 'holding_seconds': max(0, close_dt.timestamp() - opened), 'reason': reason}
+            trade = {'id': time.time_ns(), 'time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'close_time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'open_time': opened_dt.strftime('%Y-%m-%d %H:%M:%S'), 'coin': self.COINS[coin]['symbol'], 'direction': 'LONG' if self.side[coin] > 0 else 'SHORT', 'quantity': quantity, 'buy_price': entry, 'sell_price': price, 'used_margin': margin, 'gross_pnl': pnl, 'entry_fees': entry_fees, 'exit_fee': exit_fee, 'total_fees': entry_fees + exit_fee, 'net_pnl': net_pnl, 'net_pnl_pct': (net_pnl / margin * 100.0) if margin else 0.0, 'holding_seconds': max(0, close_dt.timestamp() - opened), 'reason': reason}
             self.cash[coin] += net_proceeds
             self.holdings[coin] = 0.0
             self.buy_price[coin] = 0.0

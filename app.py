@@ -170,9 +170,9 @@ button[value=start]{background:#047857}button[value=stop],button[value=close]{ba
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
 {% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
 <section id="positions"><h3>{{t.positions}}</h3><div class="w"><table><tr>{% for h in t.pcols %}<th>{{h}}{% endfor %}</tr>
-{% for p in opens %}<tr><td>{{p.coin}}<td>{{'%.4f'|format(p.entry)}}<td>{{'%.4f'|format(p.price)}}<td>{{'%.4f'|format(p.stop)}}<td>{{'%.4f'|format(p.tp or 0)}}<td dir="ltr" class="{{'g' if p.net>=0 else 'r'}}">{{'%+.2f'|format(p.net)}}</tr>{% endfor %}</table></div></section>
+{% for p in opens %}<tr><td>{{p.coin}} <small>{{p.side}}</small><td>{{'%.4f'|format(p.entry)}}<td>{{'%.4f'|format(p.price)}}<td>{{'%.4f'|format(p.stop)}}<td>{{'%.4f'|format(p.tp or 0)}}<td dir="ltr" class="{{'g' if p.net>=0 else 'r'}}">{{'%+.2f'|format(p.net)}}</tr>{% endfor %}</table></div></section>
 <section id="history"><h3>{{t.history}}</h3><div class="w"><table><tr>{% for h in t.hcols %}<th>{{h}}{% endfor %}</tr>
-{% for x in trades %}<tr><td>{{x.coin}}<td dir="ltr">{{x.time}}<td dir="ltr">{{'%+.2f'|format(x.net_pnl or 0)}}<td dir="ltr">{{x.reason}}</tr>{% endfor %}</table></div></section>
+{% for x in trades %}<tr><td>{{x.coin}} <small>{{x.direction or 'LONG'}}</small><td dir="ltr">{{x.time}}<td dir="ltr">{{'%+.2f'|format(x.net_pnl or 0)}}<td dir="ltr">{{x.reason}}</tr>{% endfor %}</table></div></section>
 <section id="settings"><h3>{{t.settings}}</h3>
 <form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
 <button name="do" value="start">{{t.start}}</button><button name="do" value="stop">{{t.stop}}</button>
@@ -217,7 +217,7 @@ def home():
     with bot.lock:
         opens = [p for p in (bot.position_snapshot(c) for c in bot.COINS) if p]
         cash = sum(bot.cash.values())
-        total = cash + sum(p['margin'] + (p['price'] - p['entry']) * p['qty'] for p in opens)
+        total = cash + sum(p['margin'] + p['gross'] for p in opens)
         market = []
         for c, info in bot.COINS.items():
             price, h = bot.last_prices.get(c), bot.history[c]
