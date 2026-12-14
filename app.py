@@ -224,9 +224,16 @@ button,.b{background:linear-gradient(90deg,#7c3aed,#2563eb);color:#fff}
 button[value=start]{background:#047857}button[value=stop],button[value=close]{background:#be123c}
 .pos{background:#ffffff0d;border-radius:14px;padding:12px;margin-bottom:10px}
 .row{display:flex;justify-content:space-between;padding:4px 0;border-top:1px solid #ffffff14}
+body{padding-bottom:100px}
+#bar{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;padding:6px 0 calc(8px + env(safe-area-inset-bottom));z-index:1;box-shadow:0 -3px 12px #0006}
+#bar a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#6b7280;text-decoration:none;font-size:11px;border-bottom:3px solid transparent}
+#bar svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#bar i{display:flex;height:28px}#bar a.on{color:#d4a20b;border-bottom-color:#f0b90b}
+#bar .mid i{width:60px;height:60px;margin-top:-34px;border-radius:50%;background:#f0b90b;color:#111;align-items:center;justify-content:center;box-shadow:0 0 0 5px #fff}
+#tf button{padding:7px 9px;margin:2px}#tf button.on{background:#f0b90b;color:#111}
 </style>
 <header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">ماشین پولسازی پویا</h3></header>
-<nav id="nav">{% for k in ['home','positions','history','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
+<nav id="nav">{% for k in ['home','positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
 <p><small dir="auto">{{status}}</small></p>
 <div style="background:#162231;border-radius:8px;padding:8px;font-size:13px">{% for name,c in conn.items() %}
 <div>{{'🟡' if c[0] is none else '🟢' if c[0] else '🔴'}} {{t[name]}}: <span dir="ltr">{{c[1]}}</span></div>{% endfor %}</div>
@@ -244,6 +251,11 @@ button[value=start]{background:#047857}button[value=stop],button[value=close]{ba
 </section>
 <section id="history"><h3>{{t.history}}</h3><div class="w"><table><tr>{% for h in t.hcols %}<th>{{h}}{% endfor %}</tr>
 {% for x in trades %}<tr><td>{{x.coin}} <small>{{x.direction or 'LONG'}}</small><td dir="ltr">{{x.time}}<td dir="ltr">{{'%+.2f'|format(x.net_pnl or 0)}}<td dir="ltr">{{x.reason}}</tr>{% endfor %}</table></div></section>
+<section id="chart"><h3>{{t.chart}}</h3>
+<select id="coin">{% for m in market %}<option>{{m[0]}}</option>{% endfor %}</select>
+<div id="tf">{% for i in ['1m','5m','15m','1h','4h','1d','1w','1M'] %}<button data-i="{{i}}">{{i}}</button>{% endfor %}</div>
+<canvas id="cv" style="width:100%;height:340px;direction:ltr"></canvas><p id="info" dir="ltr"></p></section>
+<section id="wallet"><h3>{{t.wallet}}</h3><div class="pos">👛 {{t.soon}}</div></section>
 <section id="settings"><h3>{{t.settings}}</h3>
 <form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
 <button name="do" value="start">{{t.start}}</button><button name="do" value="stop">{{t.stop}}</button>
@@ -251,23 +263,41 @@ button[value=start]{background:#047857}button[value=stop],button[value=close]{ba
 <p>{{t.lev}} <select name="lev">{% for l in levs %}<option {{'selected' if l==lev}}>{{l}}</option>{% endfor %}</select>
 <button name="do" value="lev">{{t.save}}</button></p></form>
 <p>{{t.language}}: <a class="b" href="/lang/fa">فارسی</a><a class="b" href="/lang/en">English</a></p></section>
+<div id="bar"><a href="#positions" class=""><i><svg viewBox="0 0 24 24"><path d="M4 19h16M6 16V9m6 7V5m6 11v-5"/></svg></i>{{t.positions_s}}</a><a href="#chart" class=""><i><svg viewBox="0 0 24 24"><path d="M7 3v4m0 8v4M5 7h4v8H5zM17 5v3m0 9v3M15 8h4v9h-4z"/></svg></i>{{t.chart_s}}</a><a href="#home" class="mid"><i><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg></i>{{t.home_s}}</a><a href="#history" class=""><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>{{t.history_s}}</a><a href="#wallet" class=""><i><svg viewBox="0 0 24 24"><path d="M4 6h15v13H4zM4 9h15M15 14h4"/></svg></i>{{t.wallet_s}}</a></div>
 <script>const nav=document.getElementById('nav');
 function show(){let k=location.hash.slice(1);if(!document.querySelector('section[id="'+k+'"]'))k='home';
 document.querySelectorAll('section').forEach(e=>e.classList.toggle('on',e.id===k));
-nav.querySelectorAll('a').forEach(a=>a.classList.toggle('on',a.hash==='#'+k));nav.classList.remove('on')}
+nav.querySelectorAll('a').forEach(a=>a.classList.toggle('on',a.hash==='#'+k));nav.classList.remove('on');
+document.querySelectorAll('#bar a').forEach(a=>a.classList.toggle('on',a.hash==='#'+k));if(k==='chart')load()}
+const $=i=>document.getElementById(i);let tf='15m';
+try{tf=localStorage.tf||tf;$('coin').value=localStorage.coin||'BTC'}catch(e){}
+async function load(){const c=$('coin').value,i=tf;
+document.querySelectorAll('#tf button').forEach(b=>b.classList.toggle('on',b.dataset.i===i));
+try{const r=await fetch('/candles?coin='+c+'&interval='+i);if(!r.ok)throw r.status;const d=await r.json();
+if(c===$('coin').value&&i===tf)draw(d)}catch(e){$('info').textContent='Error: '+e}}
+function draw(d){const v=$('cv'),p=devicePixelRatio||1,W=v.clientWidth,H=v.clientHeight;v.width=W*p;v.height=H*p;
+const g=v.getContext('2d');g.scale(p,p);if(!d.length)return;
+const hi=Math.max(...d.map(k=>k[2])),lo=Math.min(...d.map(k=>k[3])),w=(W-60)/d.length,y=x=>10+(hi-x)/(hi-lo||1)*(H-20);
+g.font='10px sans-serif';
+for(let n=0;n<5;n++){const x=lo+(hi-lo)*n/4;g.fillStyle='#ffffff22';g.fillRect(0,y(x),W-58,1);g.fillStyle='#9ca3af';g.fillText(x.toPrecision(6),W-55,y(x)+3)}
+d.forEach((k,n)=>{g.fillStyle=k[4]>=k[1]?'#22c55e':'#ef4444';const x=n*w;
+g.fillRect(x+w/2-.5,y(k[2]),1,y(k[3])-y(k[2]));g.fillRect(x+1,y(Math.max(k[1],k[4])),Math.max(w-2,1),Math.max(Math.abs(y(k[1])-y(k[4])),1))});
+const l=d[d.length-1];$('info').textContent='O '+l[1]+'  H '+l[2]+'  L '+l[3]+'  C '+l[4]}
+$('coin').onchange=()=>{try{localStorage.coin=$('coin').value}catch(e){}load()};
+document.querySelectorAll('#tf button').forEach(b=>b.onclick=()=>{tf=b.dataset.i;try{localStorage.tf=tf}catch(e){}load()});
 document.getElementById('menu').onclick=e=>{e.stopPropagation();nav.classList.toggle('on')};
 document.onclick=e=>{if(!nav.contains(e.target))nav.classList.remove('on')};
 onhashchange=show;show();
-setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings')location.reload()},10000)</script></html>'''
+setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&location.hash!=='#chart')location.reload();if(location.hash==='#chart')load()},10000)</script></html>'''
 
 
 TEXT = {
-    'fa': dict(home='داشبورد', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
+    'fa': dict(home='داشبورد', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
                mcols=['ارز', 'قیمت $', 'RSI', 'روند ۱۵د'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
-    'en': dict(home='Dashboard', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
+    'en': dict(home='Dashboard', chart='Candle chart', wallet='Wallet', soon='Will be enabled once a real exchange is connected.', home_s='Home', chart_s='Chart', wallet_s='Wallet', positions_s='Positions', history_s='History', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
                total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
@@ -326,6 +356,23 @@ def action():
         except (KeyError, ValueError):
             abort(400)
     return redirect('/#settings')
+
+
+@app.get('/candles')
+def candles():
+    coin, interval = request.args.get('coin'), request.args.get('interval')
+    if coin not in [i['symbol'] for i in bot.COINS.values()] or interval not in (
+            '1m', '5m', '15m', '1h', '4h', '1d', '1w', '1M'):
+        abort(400)
+    for host in HOSTS:
+        try:
+            r = requests.get(host + '/api/v3/klines', timeout=6,
+                             params={'symbol': coin + 'USDT', 'interval': interval, 'limit': 60})
+            r.raise_for_status()
+            return [[x[0]] + [float(v) for v in x[1:5]] for x in r.json()]
+        except Exception:
+            pass
+    abort(502)
 
 
 @app.get('/health')
