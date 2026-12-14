@@ -27,6 +27,8 @@ class PaperTrader:
     LEVERAGE = 3.0
     TRADE_FEE_PCT = 0.0005
     BUY_COOLDOWN_SECONDS = 180
+    # Max share of a coin's budget lost if the stop is hit. None = original sizing.
+    RISK_PROFILES = {'current': None, 'low': 0.05, 'medium': 0.10, 'high': 0.20}
     ALLOWED_LEVERAGES = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
     MAINTENANCE_MARGIN_PCT = 0.005
     EXIT_FEE_PCT = 0.001
@@ -87,7 +89,7 @@ class PaperTrader:
 
     def save_state(self):
         with self.lock:
-            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info}
+            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open}
             directory = os.path.dirname(os.path.abspath(self.STATE_FILE))
             temp_path = None
             try:
@@ -110,6 +112,28 @@ class PaperTrader:
             self.LEVERAGE = float(leverage)
             self.save_state()
 
+    def set_options(self, risk_profile, fee_percent, max_open):
+        fee = float(fee_percent) / 100.0
+        max_open = int(max_open)
+        if (risk_profile not in self.RISK_PROFILES or not 0 <= fee <= 0.01
+                or not 0 <= max_open <= len(self.COINS)):
+            raise ValueError('Invalid settings')
+        with self.lock:
+            self.risk_profile, self.TRADE_FEE_PCT, self.max_open = risk_profile, fee, max_open
+            self.save_state()
+
+    def risk_margin_cap(self, coin, leverage):
+        """Margin that may still be added so a stop-out loses at most R of the coin's budget.
+
+        cap = equity * R / (leverage * (stop_distance + 2 * fee)) - margin_in_use
+        """
+        risk = self.RISK_PROFILES[self.risk_profile]
+        if risk is None:
+            return float('inf')
+        used = self.position_margin[coin] if self.holdings[coin] > 0 else 0.0
+        loss_per_margin = leverage * (self.stop_distance_fraction(leverage) + 2 * self.TRADE_FEE_PCT)
+        return max(0.0, (self.cash[coin] + used) * risk / loss_per_margin - used)
+
     def load_state(self):
         defaults = {c: self.INITIAL_CAPITAL / len(self.COINS) for c in self.COINS}
         self.cash = defaults.copy()
@@ -121,6 +145,8 @@ class PaperTrader:
         self.entry_info = {}  # why each open position was entered
         self.trades = []
         self.loop_count = 0
+        self.risk_profile = 'current'
+        self.max_open = 0  # 0 = no limit
         self.position_leverage = {c: 3.0 for c in self.COINS}
         self.last_buy_time = {c: 0.0 for c in self.COINS}
         self.position_entry_time = {c: 0.0 for c in self.COINS}
@@ -139,6 +165,10 @@ class PaperTrader:
             self.history.update({c: list(data.get('history', {}).get(c, []))[-self.HISTORY_LIMIT:] for c in self.COINS})
             self.trades = data.get('trades', [])[-self.HISTORY_TRADES_LIMIT:]
             self.loop_count = data.get('loop_count', 0)
+            if data.get('risk_profile') in self.RISK_PROFILES:
+                self.risk_profile = data['risk_profile']
+            self.TRADE_FEE_PCT = float(data.get('fee_pct', self.TRADE_FEE_PCT))
+            self.max_open = int(data.get('max_open', 0))
             lev = data.get('leverage', 3)
             self.LEVERAGE = float(lev) if float(lev) in self.ALLOWED_LEVERAGES else 3.0
             saved_position_leverage = data.get('position_leverage', {})
@@ -510,6 +540,9 @@ class PaperTrader:
                     entry = float(self.buy_price[coin])
                     if stop_px and signal * (entry - stop_px) > 0 and signal * (entry - price) > 0.5 * signal * (entry - stop_px):
                         return
+                if (self.max_open and quantity <= 0
+                        and sum(q > 0 for q in self.holdings.values()) >= self.max_open):
+                    return
                 allocation_pct = min(max(float(self.ALLOCATION_PCT), 0.0), 1.0)
                 buffer_pct = min(max(float(self.MIN_CASH_BUFFER_PCT), 0.0), 1.0)
                 available_spend = self.cash[coin] * (1.0 - buffer_pct)
@@ -519,7 +552,7 @@ class PaperTrader:
                 # principal + principal*lev*fee <= cash  =>  principal <= cash / (1 + lev*fee)
                 fee_rate = float(self.TRADE_FEE_PCT)
                 max_principal = self.cash[coin] / max(1.0 + leverage * fee_rate, 1e-9)
-                principal = min(spend_amount, max_principal)
+                principal = min(spend_amount, max_principal, self.risk_margin_cap(coin, leverage))
                 if principal < self.MIN_SPEND_USD:
                     return
                 entry_fee = principal * leverage * fee_rate

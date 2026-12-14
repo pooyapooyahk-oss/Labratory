@@ -1,7 +1,8 @@
-import json, os, secrets, threading, time
+import base64, hashlib, json, os, secrets, threading, time
 from datetime import datetime, timedelta, timezone
 import requests
 from concurrent.futures import ThreadPoolExecutor
+from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, Response, abort, redirect, render_template_string, request
 from trader import PaperTrader
 
@@ -14,6 +15,8 @@ app = Flask(__name__)
 REDIS_URL = os.environ.get('UPSTASH_REDIS_REST_URL', '').strip().strip('"')
 REDIS_TOKEN = os.environ.get('UPSTASH_REDIS_REST_TOKEN', '').strip().strip('"')
 KEY = 'papertrader:state'
+SECRETS_KEY = 'papertrader:secrets'
+SECRET_FIELDS = ('tg_token', 'tg_chat', 'ex_key', 'ex_secret')
 
 
 def redis(*command):
@@ -31,6 +34,45 @@ if REDIS_URL:
             f.write(saved)
 
 bot = PaperTrader()
+
+# Tokens and API keys are stored encrypted (key derived from APP_PASSWORD), apart from the bot state.
+SECRETS_FILE = os.path.join(os.path.dirname(bot.STATE_FILE), 'secrets.enc')
+cipher = Fernet(base64.urlsafe_b64encode(
+    hashlib.pbkdf2_hmac('sha256', PASSWORD.encode(), b'papertrader', 200_000)))
+
+
+def load_secrets():
+    blob = redis('GET', SECRETS_KEY) if REDIS_URL else None
+    if not blob:
+        try:
+            with open(SECRETS_FILE, encoding='ascii') as f:
+                blob = f.read()
+        except OSError:
+            return {}
+    try:
+        return json.loads(cipher.decrypt(blob.encode()))
+    except (InvalidToken, ValueError):
+        return {}  # APP_PASSWORD changed: the values must be entered again
+
+
+def save_secrets():
+    blob = cipher.encrypt(json.dumps(creds).encode()).decode()
+    with open(SECRETS_FILE, 'w', encoding='ascii') as f:
+        f.write(blob)
+    if REDIS_URL:
+        redis('SET', SECRETS_KEY, blob)
+
+
+creds = load_secrets()
+
+
+def telegram_creds():
+    return creds.get('tg_token') or BOT_TOKEN, creds.get('tg_chat') or CHAT_ID
+
+
+def mask(value):
+    return '••••' + value[-4:] if value else ''
+
 last_sync = [None, 0]  # signature of important data, time
 
 
@@ -38,7 +80,7 @@ def sync():
     if not REDIS_URL:
         return
     with bot.lock:
-        sig = json.dumps([bot.holdings, bot.LEVERAGE, [t.get('id') for t in bot.trades]])
+        sig = json.dumps([bot.holdings, bot.LEVERAGE, bot.risk_profile, bot.TRADE_FEE_PCT, bot.max_open, [t.get('id') for t in bot.trades]])
     # Upload at once on a trade or setting change, otherwise once a minute (free quota)
     if sig == last_sync[0] and time.time() - last_sync[1] < 60:
         return
@@ -56,13 +98,16 @@ status = 'Starting…'
 
 
 def telegram(text):
-    if not (BOT_TOKEN and CHAT_ID):
-        return
+    token, chat = telegram_creds()
+    if not (token and chat):
+        return False
     try:
-        requests.post(f'https://api.telegram.org/bot{BOT_TOKEN}/sendMessage',
-                      json={'chat_id': CHAT_ID, 'text': text[:4000]}, timeout=10)
+        r = requests.post(f'https://api.telegram.org/bot{token}/sendMessage',
+                          json={'chat_id': chat, 'text': text[:4000]}, timeout=10)
+        return r.ok
     except requests.RequestException:
         print('Telegram send failed')  # never log the URL: it contains the token
+        return False
 
 
 conn = {'tabdeal': (None, '…'), 'binance': (None, '…'),
@@ -232,6 +277,11 @@ body{padding-bottom:100px}
 #bar i{display:flex;height:28px}#bar a.on{color:#d4a20b;border-bottom-color:#f0b90b}
 #bar .mid i{width:60px;height:60px;margin-top:-34px;border-radius:50%;background:#f0b90b;color:#111;align-items:center;justify-content:center;box-shadow:0 0 0 5px #fff}
 #tf button{padding:7px 9px;margin:2px}#tf button.on{background:#f0b90b;color:#111}
+.f{display:block;box-sizing:border-box;width:100%;direction:ltr;margin:8px 0;padding:10px;border-radius:8px;border:0;font:inherit}
+input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
+.risk{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}.risk input{position:absolute;opacity:0}
+.risk span{display:block;text-align:center;padding:10px;border-radius:8px;background:#ffffff14}
+.risk input:checked+span{background:#f0b90b;color:#111;font-weight:bold}
 </style>
 <header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">آزمایشگاه کریپتو پویا</h3></header>
 <nav id="nav">{% for k in ['home','positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
@@ -251,6 +301,9 @@ body{padding-bottom:100px}
 <div class="row"><span>{{label}}</span><b class="{{cls}}" dir="ltr">{{val}}</b></div>{% endfor %}</div>{% endfor %}
 </section>
 <section id="history"><h3>{{t.history}}</h3>
+{% if trades %}<div class="pos"><div class="row"><span>{{t.total_net}}</span><b dir="ltr" class="{{'g' if sums.net>=0 else 'r'}}">{{'%+.2f $'|format(sums.net)}}</b></div>
+<div class="row"><span>{{t.total_fee}}</span><b dir="ltr">${{'%.2f'|format(sums.fee)}}</b></div>
+<div class="row"><span>{{t.wins}}</span><b dir="ltr">{{sums.wins}} / {{trades|length}}</b></div></div>{% endif %}
 {% for x in trades %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if x.net>=0 else '#ef4444'}}">
 <div class="row"><span><b>{{x.coin}}</b> <b class="{{'g' if x.side=='LONG' else 'r'}}">{{x.side}}</b></span><b dir="ltr" class="{{'g' if x.net>=0 else 'r'}}">{{'%+.2f $'|format(x.net)}} ({{'%+.1f'|format(x.pct)}}%)</b></div>
 {% for label,val in x.rows %}<div class="row"><span>{{label}}</span><b dir="auto">{{val}}</b></div>{% endfor %}</div>
@@ -262,11 +315,26 @@ body{padding-bottom:100px}
 <canvas id="cv" style="width:100%;height:340px;direction:ltr"></canvas><p id="info" dir="ltr"></p></section>
 <section id="wallet"><h3>{{t.wallet}}</h3><div class="pos">👛 {{t.soon}}</div></section>
 <section id="settings"><h3>{{t.settings}}</h3>
-<form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
+{% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}
+<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
 <button name="do" value="start">{{t.start}}</button><button name="do" value="stop">{{t.stop}}</button>
-<button name="do" value="close" onclick="return confirm({{t.confirm|tojson|forceescape}})">{{t.close}}</button>
-<p>{{t.lev}} <select name="lev">{% for l in levs %}<option {{'selected' if l==lev}}>{{l}}</option>{% endfor %}</select>
-<button name="do" value="lev">{{t.save}}</button></p></form>
+<button name="do" value="close" onclick="return confirm({{t.confirm|tojson|forceescape}})">{{t.close}}</button></form>
+<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><b>⚖️ {{t.risk_title}}</b>
+<div class="risk">{% for k in profiles %}<label><input type="radio" name="risk" value="{{k}}" {{'checked' if k==risk}}><span>{{t['risk_'+k]}}</span></label>{% endfor %}</div>
+<small>{{t.risk_help}}</small>
+<p>{{t.lev}} <select name="lev">{% for l in levs %}<option {{'selected' if l==lev}}>{{l}}</option>{% endfor %}</select></p>
+<p>{{t.fee_rate}} <input name="fee" type="number" step="0.001" min="0" max="1" value="{{'%g'|format(fee_pct)}}" required></p>
+<p>{{t.max_open}} <select name="max_open">{% for n in range(11) %}<option value="{{n}}" {{'selected' if n==max_open}}>{{n or t.unlimited}}</option>{% endfor %}</select></p>
+<button name="do" value="options">{{t.save}}</button></form>
+<form class="pos" method="post" action="/action" autocomplete="off"><input type="hidden" name="csrf" value="{{csrf}}"><b>✈️ {{t.tg}}</b>
+<input class="f" type="password" name="tg_token" autocomplete="new-password" placeholder="{{t.tg_token}} {{masked.tg_token}}">
+<input class="f" name="tg_chat" dir="ltr" placeholder="{{t.tg_chat}} {{masked.tg_chat}}">
+<button name="do" value="telegram">{{t.save}}</button><button name="do" value="tg_test">{{t.test}}</button><button name="do" value="tg_clear">{{t.delete}}</button></form>
+<form class="pos" method="post" action="/action" autocomplete="off"><input type="hidden" name="csrf" value="{{csrf}}"><b>🔑 {{t.exchange}}</b>
+<input class="f" type="password" name="ex_key" autocomplete="new-password" placeholder="API Key {{masked.ex_key}}">
+<input class="f" type="password" name="ex_secret" autocomplete="new-password" placeholder="Secret Key {{masked.ex_secret}}">
+<small>{{t.ex_help}}</small><br>
+<button name="do" value="exchange">{{t.save}}</button><button name="do" value="ex_clear">{{t.delete}}</button></form>
 <p>{{t.language}}: <a class="b" href="/lang/fa">فارسی</a><a class="b" href="/lang/en">English</a></p></section>
 <div id="bar"><a href="#positions" class=""><i><svg viewBox="0 0 24 24"><path d="M4 19h16M6 16V9m6 7V5m6 11v-5"/></svg></i>{{t.positions_s}}</a><a href="#chart" class=""><i><svg viewBox="0 0 24 24"><path d="M7 3v4m0 8v4M5 7h4v8H5zM17 5v3m0 9v3M15 8h4v9h-4z"/></svg></i>{{t.chart_s}}</a><a href="#home" class="mid"><i><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg></i>{{t.home_s}}</a><a href="#history" class=""><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>{{t.history_s}}</a><a href="#wallet" class=""><i><svg viewBox="0 0 24 24"><path d="M4 6h15v13H4zM4 9h15M15 14h4"/></svg></i>{{t.wallet_s}}</a></div>
 <script>const nav=document.getElementById('nav');
@@ -297,12 +365,12 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&
 
 
 TEXT = {
-    'fa': dict(home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
+    'fa': dict(gross='سود/زیان قبل از کارمزد', net_after='سود خالص (بعد از کارمزد)', total_net='جمع سود خالص', total_fee='جمع کارمزد', wins='معاملات سودده', risk_title='حساسیت و ریسک', risk_current='فعلی (بدون تغییر)', risk_low='محتاط ۵٪', risk_medium='متعادل ۱۰٪', risk_high='جسور ۲۰٪', risk_help='درصد: حداکثر ضرر از بودجه هر ارز اگر حد ضرر بخورد. سیگنال\u200cها تغییر نمی\u200cکنند، فقط حجم معامله.', fee_rate='کارمزد هر طرف (٪)', max_open='حداکثر پوزیشن هم\u200cزمان', unlimited='بدون محدودیت', tg='ربات تلگرام', tg_token='توکن ربات', tg_chat='شناسه چت', test='تست', delete='حذف', exchange='صرافی', ex_help='فعلاً معامله آزمایشی است و از این کلیدها استفاده نمی\u200cشود. کلید بدون دسترسی برداشت بسازید.', saved='✅ ذخیره شد', failed='❌ انجام نشد', sent='✅ پیام تست ارسال شد', home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
                mcols=['ارز', 'قیمت $', 'RSI', 'روند ۱۵د'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
-    'en': dict(home='Dashboard', opened='Opened', closed='Closed', entry_price='Entry price', exit_price='Exit price', fee='Fees', why_in='Entry reason', why_out='Exit reason', empty='No closed trades yet.', why_long='15m uptrend, RSI={rsi}, MACD bullish', why_short='15m downtrend, RSI={rsi}, MACD bearish', chart='Candle chart', wallet='Wallet', soon='Will be enabled once a real exchange is connected.', home_s='Home', chart_s='Chart', wallet_s='Wallet', positions_s='Positions', history_s='History', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
+    'en': dict(gross='P/L before fees', net_after='Net profit (after fees)', total_net='Total net profit', total_fee='Total fees', wins='Winning trades', risk_title='Sensitivity and risk', risk_current='Current (unchanged)', risk_low='Careful 5%', risk_medium='Balanced 10%', risk_high='Bold 20%', risk_help='Percent: the most a coin budget loses if the stop is hit. Signals stay the same, only trade size changes.', fee_rate='Fee per side (%)', max_open='Max open positions', unlimited='No limit', tg='Telegram bot', tg_token='Bot token', tg_chat='Chat ID', test='Test', delete='Delete', exchange='Exchange', ex_help='This is still paper trading; these keys are not used yet. Create a key without withdrawal permission.', saved='✅ Saved', failed='❌ Failed', sent='✅ Test message sent', home='Dashboard', opened='Opened', closed='Closed', entry_price='Entry price', exit_price='Exit price', fee='Fees', why_in='Entry reason', why_out='Exit reason', empty='No closed trades yet.', why_long='15m uptrend, RSI={rsi}, MACD bullish', why_short='15m downtrend, RSI={rsi}, MACD bearish', chart='Candle chart', wallet='Wallet', soon='Will be enabled once a real exchange is connected.', home_s='Home', chart_s='Chart', wallet_s='Wallet', positions_s='Positions', history_s='History', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
                total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
@@ -342,7 +410,9 @@ def history_cards(lang):
                 (t['margin'], f"${x.get('used_margin') or 0:,.2f}"),
                 (t['entry_price'], f"${x.get('buy_price') or 0:,.6g}"),
                 (t['exit_price'], f"${x.get('sell_price') or 0:,.6g}"),
+                (t['gross'], f"{x.get('gross_pnl') or 0:+,.2f} $"),
                 (t['fee'], f"${x.get('total_fees') or 0:,.2f}"),
+                (t['net_after'], f"{x.get('net_pnl') or 0:+,.2f} $"),
                 (t['why_in'], why), (t['why_out'], reason)]
         cards.append(dict(coin=x.get('coin'), side=side, net=x.get('net_pnl') or 0,
                           pct=x.get('net_pnl_pct') or 0, rows=rows))
@@ -374,7 +444,13 @@ def home():
         return render_template_string(
             PAGE, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
-            levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE))
+            levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
+            profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,
+            masked={k: mask(creds.get(k, '')) for k in SECRET_FIELDS},
+            msg=request.args.get('msg') if request.args.get('msg') in ('saved', 'failed', 'sent') else None,
+            sums=dict(net=sum(x.get('net_pnl') or 0 for x in bot.trades),
+                      fee=sum(x.get('total_fees') or 0 for x in bot.trades),
+                      wins=sum((x.get('net_pnl') or 0) > 0 for x in bot.trades)))
 
 
 @app.post('/action')
@@ -386,11 +462,26 @@ def action():
         running.clear()
     elif do == 'close':
         bot.close_all_positions()
-    elif do == 'lev':
+    elif do in ('options', 'telegram', 'exchange', 'tg_clear', 'ex_clear', 'tg_test'):
+        msg = 'saved'
         try:
-            bot.set_leverage(request.form['lev'])
-        except (KeyError, ValueError):
-            abort(400)
+            if do == 'options':
+                leverage = int(request.form['lev'])
+                bot.set_options(request.form['risk'], request.form['fee'], request.form['max_open'])
+                bot.set_leverage(leverage)
+            elif do == 'tg_test':
+                msg = 'sent' if telegram('✅ PaperTrader test') else 'failed'
+            else:
+                fields = SECRET_FIELDS[:2] if do in ('telegram', 'tg_clear') else SECRET_FIELDS[2:]
+                for name in fields:
+                    if do.endswith('clear'):
+                        creds.pop(name, None)
+                    elif request.form.get(name, '').strip():  # empty box keeps the old value
+                        creds[name] = request.form[name].strip()
+                save_secrets()
+        except (KeyError, ValueError, OSError, requests.RequestException):
+            msg = 'failed'
+        return redirect(f'/?msg={msg}#settings')
     return redirect('/#settings')
 
 

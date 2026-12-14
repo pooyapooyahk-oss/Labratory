@@ -2,3 +2,4 @@ flask>=3.0,<4
 gunicorn>=23,<27
 requests>=2.32,<3
 rich>=13,<15
+cryptography>=42
