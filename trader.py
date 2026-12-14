@@ -87,7 +87,7 @@ class PaperTrader:
 
     def save_state(self):
         with self.lock:
-            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side}
+            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info}
             directory = os.path.dirname(os.path.abspath(self.STATE_FILE))
             temp_path = None
             try:
@@ -118,6 +118,7 @@ class PaperTrader:
         self.highest_price = {c: 0.0 for c in self.COINS}
         self.history = {c: [] for c in self.COINS}
         self.side = {c: 1 for c in self.COINS}
+        self.entry_info = {}  # why each open position was entered
         self.trades = []
         self.loop_count = 0
         self.position_leverage = {c: 3.0 for c in self.COINS}
@@ -132,6 +133,7 @@ class PaperTrader:
             self.cash.update(data.get('cash', {}))
             self.holdings.update(data.get('holdings', {}))
             self.side.update(data.get('side', {}))
+            self.entry_info.update(data.get('entry_info', {}))
             self.buy_price.update(data.get('buy_price', {}))
             self.highest_price.update(data.get('highest_price', {}))
             self.history.update({c: list(data.get('history', {}).get(c, []))[-self.HISTORY_LIMIT:] for c in self.COINS})
@@ -545,6 +547,10 @@ class PaperTrader:
                     # numerical guard
                     self.cash[coin] = 0.0
                 self.last_buy_time[coin] = current_time
+                if old_quantity <= 0:
+                    self.entry_info[coin] = {'rsi': round(rsi, 1), 'adds': 0}
+                elif coin in self.entry_info:
+                    self.entry_info[coin]['adds'] += 1
                 self.track_best(coin, price)
                 # reason kept for clarity / future UI; opens are not listed as closed trades
 
@@ -591,7 +597,7 @@ class PaperTrader:
             close_dt = datetime.now()
             opened = float(self.position_entry_time.get(coin, 0.0))
             opened_dt = datetime.fromtimestamp(opened) if opened else close_dt
-            trade = {'id': time.time_ns(), 'time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'close_time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'open_time': opened_dt.strftime('%Y-%m-%d %H:%M:%S'), 'coin': self.COINS[coin]['symbol'], 'direction': 'LONG' if self.side[coin] > 0 else 'SHORT', 'quantity': quantity, 'buy_price': entry, 'sell_price': price, 'used_margin': margin, 'gross_pnl': pnl, 'entry_fees': entry_fees, 'exit_fee': exit_fee, 'total_fees': entry_fees + exit_fee, 'net_pnl': net_pnl, 'net_pnl_pct': (net_pnl / margin * 100.0) if margin else 0.0, 'holding_seconds': max(0, close_dt.timestamp() - opened), 'reason': reason}
+            trade = {'id': time.time_ns(), 'time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'close_time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'open_time': opened_dt.strftime('%Y-%m-%d %H:%M:%S'), 'coin': self.COINS[coin]['symbol'], 'direction': 'LONG' if self.side[coin] > 0 else 'SHORT', 'entry_info': self.entry_info.pop(coin, None), 'quantity': quantity, 'buy_price': entry, 'sell_price': price, 'used_margin': margin, 'gross_pnl': pnl, 'entry_fees': entry_fees, 'exit_fee': exit_fee, 'total_fees': entry_fees + exit_fee, 'net_pnl': net_pnl, 'net_pnl_pct': (net_pnl / margin * 100.0) if margin else 0.0, 'holding_seconds': max(0, close_dt.timestamp() - opened), 'reason': reason}
             self.cash[coin] += net_proceeds
             self.holdings[coin] = 0.0
             self.buy_price[coin] = 0.0

@@ -1,4 +1,5 @@
 import json, os, secrets, threading, time
+from datetime import datetime, timedelta, timezone
 import requests
 from concurrent.futures import ThreadPoolExecutor
 from flask import Flask, Response, abort, redirect, render_template_string, request
@@ -202,7 +203,7 @@ def auth():
 
 PAGE = '''<!doctype html><html lang="{{lang}}" dir="{{'rtl' if lang=='fa' else 'ltr'}}" translate="no" class="notranslate">
 <meta charset="utf-8"><meta name="google" content="notranslate">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>ماشین پولسازی پویا</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>آزمایشگاه کریپتو پویا</title>
 <style>body{font-family:Tahoma,sans-serif;background:#0d141d;color:#e4edf7;margin:12px}
 header{display:flex;align-items:center;gap:12px}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px;border-bottom:1px solid #263445;text-align:center}
@@ -232,7 +233,7 @@ body{padding-bottom:100px}
 #bar .mid i{width:60px;height:60px;margin-top:-34px;border-radius:50%;background:#f0b90b;color:#111;align-items:center;justify-content:center;box-shadow:0 0 0 5px #fff}
 #tf button{padding:7px 9px;margin:2px}#tf button.on{background:#f0b90b;color:#111}
 </style>
-<header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">ماشین پولسازی پویا</h3></header>
+<header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">آزمایشگاه کریپتو پویا</h3></header>
 <nav id="nav">{% for k in ['home','positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
 <p><small dir="auto">{{status}}</small></p>
 <div style="background:#162231;border-radius:8px;padding:8px;font-size:13px">{% for name,c in conn.items() %}
@@ -249,8 +250,12 @@ body{padding-bottom:100px}
 {% for label,val,cls in [(t.margin,'$%.2f'|format(p.margin),''),(t.value,'$%.2f'|format(p.value),''),(t.net,'%+.2f $'|format(p.net),'g' if p.net>=0 else 'r'),(t.sl,'%+.2f $'|format(p.sl_usd),'g' if p.sl_usd>=0 else 'r'),(t.tp,'%+.2f $'|format(p.tp_usd),'g')] %}
 <div class="row"><span>{{label}}</span><b class="{{cls}}" dir="ltr">{{val}}</b></div>{% endfor %}</div>{% endfor %}
 </section>
-<section id="history"><h3>{{t.history}}</h3><div class="w"><table><tr>{% for h in t.hcols %}<th>{{h}}{% endfor %}</tr>
-{% for x in trades %}<tr><td>{{x.coin}} <small>{{x.direction or 'LONG'}}</small><td dir="ltr">{{x.time}}<td dir="ltr">{{'%+.2f'|format(x.net_pnl or 0)}}<td dir="ltr">{{x.reason}}</tr>{% endfor %}</table></div></section>
+<section id="history"><h3>{{t.history}}</h3>
+{% for x in trades %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if x.net>=0 else '#ef4444'}}">
+<div class="row"><span><b>{{x.coin}}</b> <b class="{{'g' if x.side=='LONG' else 'r'}}">{{x.side}}</b></span><b dir="ltr" class="{{'g' if x.net>=0 else 'r'}}">{{'%+.2f $'|format(x.net)}} ({{'%+.1f'|format(x.pct)}}%)</b></div>
+{% for label,val in x.rows %}<div class="row"><span>{{label}}</span><b dir="auto">{{val}}</b></div>{% endfor %}</div>
+{% else %}<div class="pos">{{t.empty}}</div>{% endfor %}
+</section>
 <section id="chart"><h3>{{t.chart}}</h3>
 <select id="coin">{% for m in market %}<option>{{m[0]}}</option>{% endfor %}</select>
 <div id="tf">{% for i in ['1m','5m','15m','1h','4h','1d','1w','1M'] %}<button data-i="{{i}}">{{i}}</button>{% endfor %}</div>
@@ -292,12 +297,12 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&
 
 
 TEXT = {
-    'fa': dict(home='داشبورد', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
+    'fa': dict(home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
                mcols=['ارز', 'قیمت $', 'RSI', 'روند ۱۵د'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
-    'en': dict(home='Dashboard', chart='Candle chart', wallet='Wallet', soon='Will be enabled once a real exchange is connected.', home_s='Home', chart_s='Chart', wallet_s='Wallet', positions_s='Positions', history_s='History', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
+    'en': dict(home='Dashboard', opened='Opened', closed='Closed', entry_price='Entry price', exit_price='Exit price', fee='Fees', why_in='Entry reason', why_out='Exit reason', empty='No closed trades yet.', why_long='15m uptrend, RSI={rsi}, MACD bullish', why_short='15m downtrend, RSI={rsi}, MACD bearish', chart='Candle chart', wallet='Wallet', soon='Will be enabled once a real exchange is connected.', home_s='Home', chart_s='Chart', wallet_s='Wallet', positions_s='Positions', history_s='History', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
                total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
@@ -311,6 +316,37 @@ def set_lang(code):
     if code in TEXT:
         r.set_cookie('lang', code, max_age=31536000, samesite='Lax')
     return r
+
+
+TEHRAN = timezone(timedelta(hours=3, minutes=30))
+REASONS_FA = [('Breakeven', 'حد ضرر سربه‌سر'), ('Stop loss', 'حد ضرر'), ('Take-profit', 'حد سود'),
+              ('15m RSI', 'خروج با RSI ۱۵ دقیقه'), ('15m MACD', 'خروج با MACD ۱۵ دقیقه'),
+              ('RSI exit', 'خروج در سود با RSI'), ('MACD exit', 'خروج در سود با MACD'), ('Manual', 'بستن دستی')]
+
+
+def history_cards(lang):
+    t, cards = TEXT[lang], []
+    for x in bot.trades[::-1]:
+        closed = x.get('id', 0) / 1e9
+        opened = closed - (x.get('holding_seconds') or 0)
+        clock = lambda ts: datetime.fromtimestamp(ts, TEHRAN).strftime('%m-%d  %H:%M:%S')
+        side, info, reason = x.get('direction') or 'LONG', x.get('entry_info'), str(x.get('reason', ''))
+        why = '—'
+        if info:
+            why = t['why_long' if side == 'LONG' else 'why_short'].format(rsi=info['rsi'])
+            if info.get('adds'):
+                why += f" (+{info['adds']} DCA)"
+        if lang == 'fa':
+            reason = next((fa for en, fa in REASONS_FA if reason.startswith(en)), reason)
+        rows = [(t['opened'], clock(opened)), (t['closed'], clock(closed)),
+                (t['margin'], f"${x.get('used_margin') or 0:,.2f}"),
+                (t['entry_price'], f"${x.get('buy_price') or 0:,.6g}"),
+                (t['exit_price'], f"${x.get('sell_price') or 0:,.6g}"),
+                (t['fee'], f"${x.get('total_fees') or 0:,.2f}"),
+                (t['why_in'], why), (t['why_out'], reason)]
+        cards.append(dict(coin=x.get('coin'), side=side, net=x.get('net_pnl') or 0,
+                          pct=x.get('net_pnl_pct') or 0, rows=rows))
+    return cards
 
 
 @app.get('/')
@@ -337,7 +373,7 @@ def home():
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
             PAGE, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
-            opens=opens, market=market, trades=bot.trades[::-1], csrf=CSRF,
+            opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE))
 
 
