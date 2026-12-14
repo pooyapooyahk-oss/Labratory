@@ -150,7 +150,8 @@ def worker():
                 last_exit = time.time()
                 refresh_exit_candles()
             if running.is_set():
-                status = 'Fetching live prices (can take 1 min)…'
+                if status == 'Fetching candles…':
+                    status = 'Fetching live prices (can take 1 min)…'
                 prices, source = bot.get_prices()
                 if prices:
                     bot.update_market(prices)
@@ -221,6 +222,8 @@ th{background:#4f46e566;color:#e0e7ff}tr:nth-child(even) td{background:#ffffff0a
 nav{background:linear-gradient(180deg,#312e81,#0f2942)}nav a.on{background:linear-gradient(90deg,#7c3aed,#2563eb)}
 button,.b{background:linear-gradient(90deg,#7c3aed,#2563eb);color:#fff}
 button[value=start]{background:#047857}button[value=stop],button[value=close]{background:#be123c}
+.pos{background:#ffffff0d;border-radius:14px;padding:12px;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;padding:4px 0;border-top:1px solid #ffffff14}
 </style>
 <header><button id="menu" aria-label="menu">☰</button><h3>PaperTrader</h3></header>
 <nav id="nav">{% for k in ['home','positions','history','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
@@ -234,8 +237,11 @@ button[value=start]{background:#047857}button[value=stop],button[value=close]{ba
 <div class="card {{'c4' if pnl>=0 else 'c5'}}">{{'📈' if pnl>=0 else '📉'}} {{t.pnl}}<b dir="ltr">{{'{:+,.2f}'.format(pnl)}}</b></div></div>
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
 {% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
-<section id="positions"><h3>{{t.positions}}</h3><div class="w"><table><tr>{% for h in t.pcols %}<th>{{h}}{% endfor %}</tr>
-{% for p in opens %}<tr><td>{{p.coin}} <small>{{p.side}}</small><td>{{'%.4f'|format(p.entry)}}<td>{{'%.4f'|format(p.price)}}<td>{{'%.4f'|format(p.stop)}}<td>{{'%.4f'|format(p.tp or 0)}}<td dir="ltr" class="{{'g' if p.net>=0 else 'r'}}">{{'%+.2f'|format(p.net)}}</tr>{% endfor %}</table></div></section>
+<section id="positions"><h3>{{t.positions}}</h3>
+{% for p in opens %}<div class="pos"><div><b>{{p.coin}}</b> <b class="{{'g' if p.side=='LONG' else 'r'}}">{{p.side}}</b> · {{'%.3g'|format(p.lev)}}x</div>
+{% for label,val,cls in [(t.margin,'$%.2f'|format(p.margin),''),(t.value,'$%.2f'|format(p.value),''),(t.net,'%+.2f $'|format(p.net),'g' if p.net>=0 else 'r'),(t.sl,'%+.2f $'|format(p.sl_usd),'g' if p.sl_usd>=0 else 'r'),(t.tp,'%+.2f $'|format(p.tp_usd),'g')] %}
+<div class="row"><span>{{label}}</span><b class="{{cls}}" dir="ltr">{{val}}</b></div>{% endfor %}</div>{% endfor %}
+</section>
 <section id="history"><h3>{{t.history}}</h3><div class="w"><table><tr>{% for h in t.hcols %}<th>{{h}}{% endfor %}</tr>
 {% for x in trades %}<tr><td>{{x.coin}} <small>{{x.direction or 'LONG'}}</small><td dir="ltr">{{x.time}}<td dir="ltr">{{'%+.2f'|format(x.net_pnl or 0)}}<td dir="ltr">{{x.reason}}</tr>{% endfor %}</table></div></section>
 <section id="settings"><h3>{{t.settings}}</h3>
@@ -256,12 +262,12 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings')l
 
 
 TEXT = {
-    'fa': dict(home='داشبورد', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل خروج ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
+    'fa': dict(home='داشبورد', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل خروج ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
                mcols=['ارز', 'قیمت $', 'RSI', 'MACD'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
-    'en': dict(home='Dashboard', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m exit candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
+    'en': dict(home='Dashboard', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m exit candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
                total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
@@ -282,6 +288,12 @@ def home():
     with bot.lock:
         opens = [p for p in (bot.position_snapshot(c) for c in bot.COINS) if p]
         cash = sum(bot.cash.values())
+        for p in opens:
+            p['value'] = p['margin'] + p['net']
+            for key, price in (('sl_usd', p['stop']), ('tp_usd', p['tp'])):
+                d = bot.side[p['id']]
+                p[key] = (d * (price - p['entry']) * p['qty'] - p['entry_fees']
+                          - p['qty'] * price * bot.TRADE_FEE_PCT)
         total = cash + sum(p['margin'] + p['gross'] for p in opens)
         market = []
         for c, info in bot.COINS.items():
