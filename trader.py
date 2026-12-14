@@ -49,6 +49,8 @@ class PaperTrader:
     MIN_REQUIRED_FOR_MACD = 34  # MACD (12, 26, 9) warm-up samples
     HISTORY_LIMIT = 200  # Retain enough samples for stable RSI and MACD
     RSI_PERIOD = 14  # Standard 14-period RSI
+    KEEP_TRADES = 10  # always stay in the app
+    ARCHIVE_BATCH = 20  # sent to Telegram together, then removed
     HISTORY_TRADES_LIMIT = 300  # enough closed trades to judge the strategy
     @classmethod
     def stop_distance_fraction(cls, leverage):
@@ -89,7 +91,7 @@ class PaperTrader:
 
     def save_state(self):
         with self.lock:
-            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders}
+            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived}
             directory = os.path.dirname(os.path.abspath(self.STATE_FILE))
             temp_path = None
             try:
@@ -141,6 +143,29 @@ class PaperTrader:
         self.orders = (self.orders + [{'time': time.time(), 'action': action, 'price': price,
                                        'stop': stop, 'tp': tp, 'params': params}])[-100:]
 
+    def _drop_trades(self, old):
+        """Remove closed trades but keep their totals."""
+        for t in old:
+            net = t.get('net_pnl') or 0.0
+            self.archived['count'] += 1
+            self.archived['net'] += net
+            self.archived['fee'] += t.get('total_fees') or 0.0
+            self.archived['wins'] += net > 0
+        ids = {t.get('id') for t in old}
+        self.trades = [t for t in self.trades if t.get('id') not in ids]
+
+    def archive_batch(self):
+        """Oldest batch that may leave the app, or [] while there are too few."""
+        with self.lock:
+            if len(self.trades) < self.KEEP_TRADES + self.ARCHIVE_BATCH:
+                return []
+            return self.trades[:self.ARCHIVE_BATCH]
+
+    def drop_archived(self, batch):
+        with self.lock:
+            self._drop_trades(batch)
+            self.save_state()
+
     def load_state(self):
         defaults = {c: self.INITIAL_CAPITAL / len(self.COINS) for c in self.COINS}
         self.cash = defaults.copy()
@@ -152,6 +177,7 @@ class PaperTrader:
         self.entry_info = {}  # why each open position was entered
         self.trades = []
         self.orders = []  # dry-run orders: built and logged, never sent
+        self.archived = {'count': 0, 'net': 0.0, 'fee': 0.0, 'wins': 0}  # totals of removed trades
         self.loop_count = 0
         self.risk_profile = 'current'
         self.max_open = 0  # 0 = no limit
@@ -178,6 +204,7 @@ class PaperTrader:
             self.TRADE_FEE_PCT = float(data.get('fee_pct', self.TRADE_FEE_PCT))
             self.max_open = int(data.get('max_open', 0))
             self.orders = data.get('orders', [])[-100:]
+            self.archived.update(data.get('archived', {}))
             lev = data.get('leverage', 3)
             self.LEVERAGE = float(lev) if float(lev) in self.ALLOWED_LEVERAGES else 3.0
             saved_position_leverage = data.get('position_leverage', {})
@@ -654,7 +681,7 @@ class PaperTrader:
             self.position_entry_fees[coin] = 0.0
             self.position_margin[coin] = 0.0
             self.trades.append(trade)
-            self.trades = self.trades[-self.HISTORY_TRADES_LIMIT:]
+            self._drop_trades(self.trades[:-self.HISTORY_TRADES_LIMIT])
             self.save_state()
             return True
 

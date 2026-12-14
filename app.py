@@ -80,6 +80,24 @@ def mask(value):
 last_sync = [None, 0]  # signature of important data, time
 
 
+last_archive_try = [0]
+
+
+def archive_history():
+    """Send old trades to Telegram; delete them only after Telegram accepted the message."""
+    batch = bot.archive_batch()
+    if not batch or time.time() - last_archive_try[0] < 60:
+        return
+    lines = [f"{str(t.get('close_time', t.get('time', '')))[5:16]} {t.get('coin')} {t.get('direction', '')} "
+             f"{t.get('buy_price') or 0:.6g}→{t.get('sell_price') or 0:.6g} "
+             f"fee {t.get('total_fees') or 0:.2f} net {t.get('net_pnl') or 0:+.2f}$" for t in batch]
+    total = sum(t.get('net_pnl') or 0 for t in batch)
+    if telegram(f'📚 History ({len(batch)}) | net {total:+.2f}$ (times in UTC)\n' + '\n'.join(lines)):
+        bot.drop_archived(batch)
+    else:
+        last_archive_try[0] = time.time()
+
+
 def sync():
     if not REDIS_URL:
         return
@@ -217,6 +235,7 @@ def worker():
                 seen.update(t.get('id') for t in new)
             for t in new:
                 telegram(f"Paper close {t['coin']} | net ${t.get('net_pnl') or 0:.2f}\n{t.get('reason')}")
+            archive_history()
         except Exception as e:
             status = f'Error: {e}'
             print(status)
@@ -305,9 +324,9 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <div class="row"><span>{{label}}</span><b class="{{cls}}" dir="ltr">{{val}}</b></div>{% endfor %}</div>{% endfor %}
 </section>
 <section id="history"><h3>{{t.history}}</h3>
-{% if trades %}<div class="pos"><div class="row"><span>{{t.total_net}}</span><b dir="ltr" class="{{'g' if sums.net>=0 else 'r'}}">{{'%+.2f $'|format(sums.net)}}</b></div>
+{% if sums.count %}<div class="pos"><div class="row"><span>{{t.total_net}}</span><b dir="ltr" class="{{'g' if sums.net>=0 else 'r'}}">{{'%+.2f $'|format(sums.net)}}</b></div>
 <div class="row"><span>{{t.total_fee}}</span><b dir="ltr">${{'%.2f'|format(sums.fee)}}</b></div>
-<div class="row"><span>{{t.wins}}</span><b dir="ltr">{{sums.wins}} / {{trades|length}}</b></div></div>{% endif %}
+<div class="row"><span>{{t.wins}}</span><b dir="ltr">{{sums.wins}} / {{sums.count}}</b></div></div>{% endif %}
 {% for x in trades %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if x.net>=0 else '#ef4444'}}">
 <div class="row"><span><b>{{x.coin}}</b> <b class="{{'g' if x.side=='LONG' else 'r'}}">{{x.side}}</b></span><b dir="ltr" class="{{'g' if x.net>=0 else 'r'}}">{{'%+.2f $'|format(x.net)}} ({{'%+.1f'|format(x.pct)}}%)</b></div>
 {% for label,val in x.rows %}<div class="row"><span>{{label}}</span><b dir="auto">{{val}}</b></div>{% endfor %}</div>
@@ -326,7 +345,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 {% if account.data.canWithdraw %}<p class="r">⚠️ {{t.withdraw_warn}}</p>{% endif %}
 <div class="row"><span>{{t.taker}}</span><b dir="ltr">{{account.data.takerCommission}}</b></div>
 {% for x in account.data.balances if x.free|float > 0 or x.freeze|float > 0 %}<div class="row"><span>{{x.asset}}</span><b dir="ltr">{{'%g'|format(x.free|float)}} (+{{'%g'|format(x.freeze|float)}})</b></div>{% endfor %}{% endif %}</form>
-<div class="pos"><b>{{t.progress}}</b><div class="row"><span>{{t.closed_count}}</span><b dir="ltr">{{trades|length}} / 100</b></div>
+<div class="pos"><b>{{t.progress}}</b><div class="row"><span>{{t.closed_count}}</span><b dir="ltr">{{sums.count}} / 100</b></div>
 <div class="row"><span>{{t.total_net}}</span><b dir="ltr">{{'%+.2f $'|format(sums.net)}}</b></div>
 <div class="row"><span>{{t.open_net}}</span><b dir="ltr">{{'%+.2f $'|format(opens|sum(attribute='net'))}}</b></div></div>
 <h3>{{t.dry}}</h3>
@@ -469,9 +488,10 @@ def home():
             msg=request.args.get('msg') if request.args.get('msg') in ('saved', 'failed', 'sent') else None,
             account=account,
             orders=[dict(o, when=datetime.fromtimestamp(o['time'], TEHRAN).strftime('%m-%d %H:%M')) for o in bot.orders[::-1][:30]],
-            sums=dict(net=sum(x.get('net_pnl') or 0 for x in bot.trades),
-                      fee=sum(x.get('total_fees') or 0 for x in bot.trades),
-                      wins=sum((x.get('net_pnl') or 0) > 0 for x in bot.trades)))
+            sums=dict(count=bot.archived['count'] + len(bot.trades),
+                      net=bot.archived['net'] + sum(x.get('net_pnl') or 0 for x in bot.trades),
+                      fee=bot.archived['fee'] + sum(x.get('total_fees') or 0 for x in bot.trades),
+                      wins=bot.archived['wins'] + sum((x.get('net_pnl') or 0) > 0 for x in bot.trades)))
 
 
 @app.post('/action')
