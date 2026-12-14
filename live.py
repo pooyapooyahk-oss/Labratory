@@ -12,7 +12,7 @@ class Live:
         self.bot, self.keys, self.notify, self.redis = bot, keys, notify, redis
         self.lock = threading.RLock()
         self.path = os.path.join(os.path.dirname(bot.STATE_FILE), 'live_state.json')
-        self.s = dict(on=False, coin='bitcoin', budget=0.0, stop=3.0, tp=6.0, lev=1, pos=None, error='', log=[], last=0)
+        self.s = dict(on=False, coin='bitcoin', budget=0.0, stop=3.0, tp=6.0, lev=1, auto=False, pos=None, error='', log=[], last=0)
         # Upstash (if set) survives Render restarts. A failed or damaged read stops startup on purpose.
         saved = redis('GET', 'papertrader:live') if redis else None
         if not saved and os.path.exists(self.path):
@@ -118,10 +118,22 @@ class Live:
         notional = f.get('MIN_NOTIONAL', {})
         return symbol, step, tick, float(notional.get('minNotional') or notional.get('notional') or 0)
 
+    def futures_symbol(self, symbol):
+        """The exchange may want BTCUSDT or BTC_USDT: ask with a harmless read and keep the one it accepts."""
+        other = symbol.replace('_', '') if '_' in symbol else symbol[:-4] + '_USDT'
+        try:
+            self.position(symbol)
+            return symbol
+        except RuntimeError as e:
+            if 'Invalid symbol' not in str(e):
+                raise
+        self.position(other)
+        return other
+
     def position(self, symbol):
         rows = self.call('GET', '/r/fapi/v1/position', symbol=symbol)
         rows = rows if isinstance(rows, list) else [rows]
-        return next((x for x in rows if x and str(x.get('symbol', '')).replace('_', '') == symbol
+        return next((x for x in rows if x and str(x.get('symbol', '')).replace('_', '') == symbol.replace('_', '')
                      and x.get('status', 'ACTIVE') == 'ACTIVE' and float(x.get('positionAmt') or 0)), None)
 
     def check_order_size(self):
@@ -138,6 +150,7 @@ class Live:
         symbol, qty = self.check_order_size()
         _, _, tick, _ = self.futures_market()
         lev, price = self.s['lev'], self.bot.last_prices[self.s['coin']]
+        symbol = self.futures_symbol(symbol)
         if self.position(symbol):
             raise RuntimeError('a position is already open on this market')
         self.call('POST', '/fapi/v1/leverage', symbol=symbol, leverage=lev)
@@ -183,6 +196,9 @@ class Live:
             budget, stop, tp, lev = float(budget or 0), float(stop), float(tp), int(float(lev or 1))
         except ValueError:
             raise ValueError('یکی از کادرها خالی است یا عدد نیست')
+        auto = coin == 'auto'
+        if auto:
+            coin = self.s['coin']
         with self.lock:
             for bad, why in ((self.s['pos'], 'تا وقتی پوزیشن باز است تنظیمات عوض نمی‌شود'),
                              (coin not in self.bot.COINS, 'ارز نامعتبر است'),
@@ -193,7 +209,7 @@ class Live:
                              (not 0.5 <= tp <= 30, 'حد سود باید بین ۰٫۵ تا ۳۰ درصد باشد')):
                 if bad:
                     raise ValueError(why)
-            self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, on=False)
+            self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, auto=auto, on=False)
             self.save()
 
     def enable(self):
@@ -202,16 +218,44 @@ class Live:
                 account = self.call('GET', '/r/api/v1/account')
                 if not account.get('canTrade') or account.get('canWithdraw'):
                     raise RuntimeError('key must allow trading and NOT withdrawal')
-                if self.s['lev'] > 1:
-                    self.check_order_size()
+                if self.s['auto']:
+                    before, error = self.s['coin'], None
+                    for coin in self.bot.COINS:  # at least one coin must be tradable with this amount
+                        self.s['coin'] = coin
+                        try:
+                            self.check_tradable()
+                            break
+                        except Exception as e:
+                            error = e
+                    else:
+                        raise error
+                    self.s['coin'] = before
                 else:
-                    need = self.spot_minimum(self.market()[3])
-                    if self.amount() < need:
-                        raise RuntimeError(f'exchange minimum: need about {need:g} USDT')
+                    self.check_tradable()
                 self.s.update(on=True, error='')
             except Exception as e:
                 self.s.update(on=False, error=str(e)[:150])
             self.save()
+
+    def check_tradable(self):
+        if self.s['lev'] > 1:
+            return self.check_order_size()
+        need = self.spot_minimum(self.market()[3])
+        if self.amount() < need:
+            raise RuntimeError(f'exchange minimum: need about {need:g} USDT')
+
+    def signals(self):
+        """Coins with a buy signal right now, most oversold first."""
+        found = []
+        for coin in (self.bot.COINS if self.s['auto'] else [self.s['coin']]):
+            price, hist = self.bot.last_prices.get(coin), self.bot.history.get(coin)
+            if not price or not hist:
+                continue
+            rsi = self.bot.calculate_rsi(hist)
+            macd, signal = self.bot.calculate_macd(hist)
+            if rsi is not None and macd is not None and rsi <= 30 and macd > signal and self.bot.trend(coin) == 1:
+                found.append((rsi, coin))
+        return [coin for _, coin in sorted(found)]
 
     def spot_minimum(self, minimum):
         """The stop sell must still be above the exchange minimum, or it is rejected."""
@@ -307,12 +351,20 @@ class Live:
                     if time.time() - self.s['last'] < 900:
                         return
                     self.s['error'] = ''
-                price, hist = self.bot.last_prices.get(coin), self.bot.history[coin]
-                rsi = self.bot.calculate_rsi(hist)
-                macd, signal = self.bot.calculate_macd(hist)
-                if (signals_fresh and price and rsi is not None and macd is not None and rsi <= 30 and macd > signal
-                        and self.bot.trend(coin) == 1 and time.time() - self.s['last'] > 900):
-                    self.buy()
+                if not signals_fresh or time.time() - self.s['last'] <= 900:
+                    return
+                failed = None
+                for name in self.signals():
+                    self.s['coin'] = name
+                    try:
+                        self.check_tradable()  # skip a coin this amount cannot buy
+                    except Exception as e:
+                        failed = e
+                        continue
+                    self.checked = 0
+                    return self.buy()
+                if failed:
+                    raise failed
             except Exception as e:
                 if self.s['pos']:
                     self.halt(str(e))

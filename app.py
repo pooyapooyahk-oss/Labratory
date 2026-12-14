@@ -409,7 +409,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <div class="pos">وضعیت: <b>{{'روشن' if real.on else 'خاموش'}}</b>{% if real.error %}<p class="r" dir="auto">{{real.error}}</p>{% endif %}{% if note %}<p class="r" dir="auto">ذخیره نشد: {{note}}</p>{% endif %}
 {% if real.pos %}<p dir="ltr">{{real.pos.symbol}} qty {{real.pos.qty}} · entry {{real.pos.entry}} · stop {{real.pos.stop}} · tp {{real.pos.tp}}</p>{% endif %}</div>
 <form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
-<p>ارز <select name="coin">{% for c,i in all_coins.items() %}<option value="{{c}}" {{'selected' if c==real.coin}}>{{i.symbol}}</option>{% endfor %}</select></p>
+<p>ارز <select name="coin"><option value="auto" {{'selected' if real.auto}}>همه ارزها (خودکار)</option>{% for c,i in all_coins.items() %}<option value="{{c}}" {{'selected' if c==real.coin and not real.auto}}>{{i.symbol}}</option>{% endfor %}</select></p>
 <p>مبلغ هر خرید (USDT) — صفر یعنی کل موجودی تتر <input type="number" step="any" name="budget" value="{{real.budget}}"></p>
 <p>حد ضرر ٪ <input type="number" step="any" name="stop" value="{{real.stop}}"></p>
 <p>حد سود ٪ <input type="number" step="any" name="tp" value="{{real.tp}}"></p>
