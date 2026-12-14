@@ -217,7 +217,8 @@ def worker():
                 prices, source = bot.get_prices()
                 if prices:
                     bot.update_market(prices)
-                    conn['tabdeal'] = (True, f'{len(prices)}/{len(bot.COINS)} · {time.strftime("%H:%M:%S")} UTC')
+                    conn['tabdeal'] = (True, f'{len(prices)}/{len(bot.COINS)} · {time.strftime("%H:%M:%S")} UTC'
+                                        + (f' · ⚠️{bot.rejected}' if bot.rejected else ''))
                 else:
                     conn['tabdeal'] = (False, f'{source} {tabdeal_error()}')
                 status = f'{source} | {time.strftime("%H:%M:%S")} UTC'

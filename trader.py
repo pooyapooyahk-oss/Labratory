@@ -27,6 +27,10 @@ class PaperTrader:
     LEVERAGE = 3.0
     TRADE_FEE_PCT = 0.0005  # taker fee (market orders, stop-loss)
     MAKER_FEE_PCT = 0.0002  # maker fee (resting limit orders); used only while maker mode is on
+    FX_MAX_STEP = 0.02  # USDT/IRT cannot move more than 2% between two polls unless the move repeats
+    PRICE_MAX_STEP = 0.04  # a coin cannot move more than 4% between two polls unless the move repeats
+    CONFIRM_POLLS = 3  # a jump bigger than the limits above is believed only when it shows up this many polls in a row
+    FX_MAX_AGE_SECONDS = 900  # no fresh USDT/IRT rate for this long: stop pricing (and trading) rather than guess
     ENTRY_TTL_SECONDS = 120  # maker mode: an entry order the price never reaches is cancelled after this
     EXIT_TTL_SECONDS = 60  # maker mode: same for a non-urgent (RSI/MACD) exit order
     BUY_COOLDOWN_SECONDS = 180
@@ -93,11 +97,16 @@ class PaperTrader:
         self.books = {}  # coin -> (best bid, best ask) in USD from the last price fetch
         self.pending_entry = {}  # maker mode: resting entry orders (short-lived, not saved)
         self.pending_exit = {}  # maker mode: resting exit orders (short-lived, not saved)
+        self.fx_rate = None  # last trusted USDT/IRT rate
+        self.fx_at = 0.0
+        self.fx_pending = [0.0, 0]  # a suspicious new rate and how many polls in a row it was seen
+        self.price_pending = {}  # coin -> polls in a row with a suspicious jump
+        self.rejected = 0  # bad ticks ignored since start
         self.load_state()
 
     def save_state(self):
         with self.lock:
-            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived, 'withdraw_mode': self.withdraw_mode, 'disabled': sorted(self.disabled), 'maker_mode': self.maker_mode, 'maker_fee_pct': self.MAKER_FEE_PCT, 'maker_stats': self.maker_stats}
+            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived, 'withdraw_mode': self.withdraw_mode, 'disabled': sorted(self.disabled), 'maker_mode': self.maker_mode, 'maker_fee_pct': self.MAKER_FEE_PCT, 'maker_stats': self.maker_stats, 'fx_rate': self.fx_rate}
             directory = os.path.dirname(os.path.abspath(self.STATE_FILE))
             temp_path = None
             try:
@@ -258,6 +267,7 @@ class PaperTrader:
             self.TRADE_FEE_PCT = float(data.get('fee_pct', self.TRADE_FEE_PCT))
             self.max_open = int(data.get('max_open', 0))
             self.maker_mode = bool(data.get('maker_mode', False))
+            self.fx_rate = float(data.get('fx_rate') or 0.0) or None
             self.MAKER_FEE_PCT = float(data.get('maker_fee_pct', self.MAKER_FEE_PCT))
             self.maker_stats.update({k: int(v) for k, v in data.get('maker_stats', {}).items() if k in self.maker_stats})
             self.orders = data.get('orders', [])[-100:]
@@ -331,10 +341,31 @@ class PaperTrader:
             return None
         return max(valid) if side == 'bid' else min(valid)
 
+    def accept_fx(self, fetched):
+        """Trusted USDT/IRT rate. The old fixed fallback (270000 IRT per USD) turned one failed or odd request into
+        a ~9% jump of every coin at once, which stopped several shorts out at a fake price. Now the last good rate
+        is kept, and a sudden jump must repeat on CONFIRM_POLLS polls in a row before it is believed."""
+        now = time.time()
+        if fetched is not None:
+            last = self.fx_rate
+            if last is None or abs(fetched / last - 1.0) <= self.FX_MAX_STEP:
+                self.fx_rate, self.fx_at, self.fx_pending = fetched, now, [0.0, 0]
+            else:
+                cand, count = self.fx_pending
+                count = count + 1 if cand and abs(fetched / cand - 1.0) <= 0.01 else 1
+                self.fx_pending = [fetched, count]
+                self.rejected += 1
+                if count >= self.CONFIRM_POLLS:  # a real, repeated move: coin prices follow it at once
+                    self.fx_rate, self.fx_at, self.fx_pending = fetched, now, [0.0, 0]
+                    self.price_pending = {c: self.CONFIRM_POLLS for c in self.COINS}
+        if self.fx_rate and now - self.fx_at <= self.FX_MAX_AGE_SECONDS:
+            return self.fx_rate
+        return None
+
     def get_prices_tabdeal(self):
         """Fetch best bid/ask midpoint from Tabdeal IRT books (without requiring timestamps)."""
         prices = {}
-        rate = self.USD_IRT_RATE
+        fx_rate = None
         try:
             fx_response = self.session.get('https://api1.tabdeal.org/r/api/v1/depth',
                                            params={'symbol': 'USDTIRT'}, timeout=6)
@@ -343,10 +374,14 @@ class PaperTrader:
             fx_bid = self._best_depth_price(fx_data.get('bids'), 'bid')
             fx_ask = self._best_depth_price(fx_data.get('asks'), 'ask')
             fx_rate = (fx_bid + fx_ask) / 2 if fx_bid is not None and fx_ask is not None else fx_bid or fx_ask
-            if fx_rate is not None and math.isfinite(fx_rate) and fx_rate > 0:
-                rate = fx_rate
+            if fx_rate is not None and not (math.isfinite(fx_rate) and fx_rate > 0):
+                fx_rate = None
         except Exception:
-            pass  # Use fallback conversion if the USDT/IRT book is unavailable.
+            fx_rate = None
+        rate = self.accept_fx(fx_rate)
+        if rate is None:
+            self.books = {}
+            return prices  # no trustworthy USDT/IRT rate: no prices, so the bot never trades on a wrong conversion
 
         url = 'https://api1.tabdeal.org/r/api/v1/depth'
         books = {}
@@ -361,6 +396,13 @@ class PaperTrader:
                 price = (bid + ask) / 2 if bid is not None and ask is not None else bid or ask
                 usd_price = price / rate if price is not None and rate > 0 else None
                 if usd_price is not None and math.isfinite(usd_price) and usd_price > 0:
+                    ref = self.last_prices.get(coin)
+                    if ref and abs(usd_price / ref - 1.0) > self.PRICE_MAX_STEP:
+                        self.price_pending[coin] = self.price_pending.get(coin, 0) + 1
+                        self.rejected += 1
+                        if self.price_pending[coin] < self.CONFIRM_POLLS:
+                            continue  # looks like a bad tick: skip this coin for now
+                    self.price_pending.pop(coin, None)
                     prices[coin] = usd_price
                     if bid is not None and ask is not None:
                         books[coin] = (bid / rate, ask / rate)
