@@ -1,4 +1,4 @@
-"""Real SPOT trading on Tabdeal: one coin, buy only, no leverage, exits held on the exchange (OCO)."""
+"""Real trading on Tabdeal: one coin, buy only. Leverage 1 = spot with OCO; 2..50 = futures (FAPI) with position SL/TP."""
 import hashlib, hmac, json, math, os, threading, time
 from decimal import Decimal, ROUND_DOWN
 from urllib.parse import urlencode
@@ -12,7 +12,7 @@ class Live:
         self.bot, self.keys, self.notify, self.redis = bot, keys, notify, redis
         self.lock = threading.RLock()
         self.path = os.path.join(os.path.dirname(bot.STATE_FILE), 'live_state.json')
-        self.s = dict(on=False, coin='bitcoin', budget=0.0, stop=3.0, tp=6.0, pos=None, error='', log=[], last=0)
+        self.s = dict(on=False, coin='bitcoin', budget=0.0, stop=3.0, tp=6.0, lev=1, pos=None, error='', log=[], last=0)
         # Upstash (if set) survives Render restarts. A failed or damaged read stops startup on purpose.
         saved = redis('GET', 'papertrader:live') if redis else None
         if not saved and os.path.exists(self.path):
@@ -103,12 +103,88 @@ class Live:
         self.s['pos'], self.checked = None, 0
         self.say(f'closed {p["symbol"]}: {why}')
 
-    def configure(self, coin, budget, stop, tp):
-        budget, stop, tp = float(budget), float(stop), float(tp)
+    # ---- futures (leverage > 1) ----
+    def futures_market(self):
+        symbol = self.bot.COINS[self.s['coin']]['symbol'] + 'USDT'
+        info = self.call('GET', '/r/fapi/v1/exchangeInfo', False)  # filtering by symbol returns nothing
+        rows = info.get('symbols', []) if isinstance(info, dict) else info
+        m = next((x for x in rows if x['symbol'].replace('_', '') == symbol), None)
+        if not m:
+            raise RuntimeError(f'no futures market for {symbol}')
+        f = {x['filterType']: x for x in m.get('filters', [])}
+        step = f['LOT_SIZE']['stepSize'] if 'LOT_SIZE' in f else Decimal(1).scaleb(-int(m['quantityPrecision']))
+        tick = f['PRICE_FILTER']['tickSize'] if 'PRICE_FILTER' in f else Decimal(1).scaleb(-int(m['pricePrecision']))
+        notional = f.get('MIN_NOTIONAL', {})
+        return symbol, step, tick, float(notional.get('minNotional') or notional.get('notional') or 0)
+
+    def position(self, symbol):
+        rows = self.call('GET', '/r/fapi/v1/position', symbol=symbol)
+        rows = rows if isinstance(rows, list) else [rows]
+        return next((x for x in rows if x and str(x.get('symbol', '')).replace('_', '') == symbol
+                     and x.get('status', 'ACTIVE') == 'ACTIVE' and float(x.get('positionAmt') or 0)), None)
+
+    def check_order_size(self):
+        symbol, step, _, minimum = self.futures_market()
+        price = self.bot.last_prices.get(self.s['coin'])
+        if not price:
+            raise RuntimeError('price not loaded yet, try again in a minute')
+        qty = self.floor(self.s['budget'] * self.s['lev'] / price, step)
+        if not float(qty) or float(qty) * price < minimum:
+            raise RuntimeError(f'exchange minimum: {max(minimum, float(step) * price) / self.s["lev"]:.4g} USDT margin at {self.s["lev"]}x')
+        return symbol, qty
+
+    def futures_buy(self):
+        symbol, qty = self.check_order_size()
+        _, _, tick, _ = self.futures_market()
+        lev, price = self.s['lev'], self.bot.last_prices[self.s['coin']]
+        if self.position(symbol):
+            raise RuntimeError('a position is already open on this market')
+        self.call('POST', '/fapi/v1/leverage', symbol=symbol, leverage=lev)
+        cid = f'pt{int(time.time())}'
+        self.s.update(last=time.time(), pos={'symbol': symbol, 'cid': cid, 'ready': False, 'lev': lev})
+        self.save()  # recorded before sending, so a crash is noticed
+        order = self.call('POST', '/fapi/v1/order', symbol=symbol, side='BUY', type='MARKET',
+                          quantity=qty, newClientOrderId=cid)
+        for _ in range(5):
+            found = self.position(symbol)
+            if found:
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError('order sent but no position found')
+        try:
+            entry = float(found.get('entryPrice') or order.get('avgPrice') or 0) or price
+            # the stop must trigger well before liquidation (about 100/lev percent away)
+            stop_pct = min(self.s['stop'], 50 / lev)
+            stop = self.floor(entry * (1 - stop_pct / 100), tick)
+            tp = self.floor(entry * (1 + self.s['tp'] / 100), tick)
+            self.s['pos'].update(id=found['id'], qty=found['positionAmt'], entry=entry, stop=stop, tp=tp)
+            self.save()
+            self.call('POST', '/fapi/v1/positionSlTp', positionId=found['id'], symbol=symbol,
+                      slPrice=stop, tpPrice=tp, workingType='MARK_PRICE')
+        except Exception as e:
+            self.call('DELETE', '/fapi/v1/position', symbol=symbol)  # never leave it unprotected
+            self.s['pos'] = None
+            self.s.update(on=False, error=f'SL/TP failed, position closed: {e}'[:150])
+            return self.say(self.s['error'])
+        self.s['pos']['ready'], self.checked = True, 0
+        self.say(f'BUY {self.s["pos"]["qty"]} {symbol} {lev}x @ {entry:g} | stop {stop} | tp {tp}')
+
+    def futures_closed(self, why):
+        p = self.s['pos']
+        self.s['trades'] = [dict(time=time.strftime('%m-%d %H:%M'), symbol=p['symbol'], entry=p['entry'],
+                                 exit=None, pnl=None, why=why)] + self.s['trades'][:99]
+        self.s['pos'], self.checked = None, 0
+        self.say(f'closed {p["symbol"]}: {why}')
+
+    def configure(self, coin, budget, stop, tp, lev=1):
+        budget, stop, tp, lev = float(budget), float(stop), float(tp), int(lev)
+        if not 1 <= lev <= 50 or (lev > 1 and budget <= 0):
+            raise ValueError('leverage is 1..50 and needs a margin amount above zero')
         with self.lock:
             if self.s['pos'] or coin not in self.bot.COINS or not (budget >= 0 and 0.5 <= stop <= 10 and 0.5 <= tp <= 30):
                 raise ValueError('bad settings or position open')
-            self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, on=False)
+            self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, on=False)
             self.save()
 
     def enable(self):
@@ -117,13 +193,20 @@ class Live:
                 account = self.call('GET', '/r/api/v1/account')
                 if not account.get('canTrade') or account.get('canWithdraw'):
                     raise RuntimeError('key must allow trading and NOT withdrawal')
-                _, _, _, minimum = self.market()
-                if self.amount() < minimum * 1.2:
-                    raise RuntimeError(f'balance or budget too small, need at least {minimum * 1.2:g} USDT')
+                if self.s['lev'] > 1:
+                    self.check_order_size()
+                else:
+                    need = self.spot_minimum(self.market()[3])
+                    if self.amount() < need:
+                        raise RuntimeError(f'exchange minimum: need about {need:g} USDT')
                 self.s.update(on=True, error='')
             except Exception as e:
                 self.s.update(on=False, error=str(e)[:150])
             self.save()
+
+    def spot_minimum(self, minimum):
+        """The stop sell must still be above the exchange minimum, or it is rejected."""
+        return minimum * (1 + self.s['stop'] / 100 + 0.01)
 
     def halt(self, why):
         """Uncertain state: never retry an order, stop and ask the owner to look."""
@@ -131,10 +214,12 @@ class Live:
         self.say('HALTED, check Tabdeal by hand: ' + why[:150])
 
     def buy(self):
+        if self.s['lev'] > 1:
+            return self.futures_buy()
         symbol, step, tick, minimum = self.market()
         cid = f'pt{int(time.time())}'
         amount = self.amount()
-        if amount < minimum * 1.2:
+        if amount < self.spot_minimum(minimum):
             raise RuntimeError('balance too small')
         self.s.update(last=time.time(), pos={'symbol': symbol, 'cid': cid, 'ready': False})
         self.save()  # recorded before sending, so a crash is noticed
@@ -158,6 +243,9 @@ class Live:
 
     def close(self, why):
         p = self.s['pos']
+        if p.get('lev', 1) > 1:
+            self.call('DELETE', '/fapi/v1/position', symbol=p['symbol'])
+            return self.futures_closed(why)
         self.call('DELETE', '/api/v1/orderList', symbol=p['symbol'], listClientOrderId=p['cid'] + 'o')
         sold = self.call('POST', '/api/v1/order', symbol=p['symbol'], side='SELL', type='MARKET', quantity=p['qty'])
         self.closed(sold, why)
@@ -188,6 +276,13 @@ class Live:
                 if p:
                     if not p['ready']:
                         return self.halt('buy sent but stop not confirmed')
+                    if p.get('lev', 1) > 1:
+                        if not self.position(p['symbol']):
+                            return self.futures_closed('closed on exchange (stop, target or liquidation)')
+                        price = self.bot.last_prices.get(coin)
+                        if signals_fresh and price and price < float(p['stop']) * 0.998:
+                            self.close('price fell through the stop')
+                        return
                     legs = [self.call('GET', '/r/api/v1/order', symbol=p['symbol'], origClientOrderId=p['cid'] + x)
                             for x in 'ts']
                     for leg in legs:

@@ -413,7 +413,8 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <p>مبلغ هر خرید (USDT) — صفر یعنی کل موجودی تتر <input type="number" step="any" name="budget" value="{{real.budget}}"></p>
 <p>حد ضرر ٪ <input type="number" step="any" name="stop" value="{{real.stop}}"></p>
 <p>حد سود ٪ <input type="number" step="any" name="tp" value="{{real.tp}}"></p>
-<p>🔒 اهرم و فروش تعهدی با پول واقعی: <b>غیرفعال</b></p><button name="do" value="live_save">ذخیره</button></form>
+<p>اهرم (۱ = اسپات، تا ۵۰) <input type="number" min="1" max="50" step="1" name="lev" value="{{real.lev}}"></p>
+<p dir="auto">⚠️ در ۵۰ برابر، حدود ۲٪ حرکت خلاف جهت کل وجه تضمین را می‌برد؛ برای همین حد ضرر خودکار حداکثر (۵۰ تقسیم بر اهرم)٪ است. با اهرم، مبلغ خرید یعنی وجه تضمین در کیف اهرم‌دار و نباید صفر باشد.</p><button name="do" value="live_save">ذخیره</button></form>
 <form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
 <button name="do" value="live_on" onclick="return confirm('با پول واقعی روشن شود؟')">روشن کردن</button>
 <button name="do" value="live_stop" style="background:#be123c">توقف اضطراری و فروش</button>
@@ -561,7 +562,7 @@ def action():
     if do and do.startswith('live_'):
         try:
             if do == 'live_save':
-                live.configure(*(request.form[k] for k in ('coin', 'budget', 'stop', 'tp')))
+                live.configure(*(request.form[k] for k in ('coin', 'budget', 'stop', 'tp', 'lev')))
             elif do == 'live_on':
                 live.enable()
             elif do == 'live_stop':
