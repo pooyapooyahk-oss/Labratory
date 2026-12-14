@@ -49,7 +49,7 @@ class PaperTrader:
     MIN_REQUIRED_FOR_MACD = 34  # MACD (12, 26, 9) warm-up samples
     HISTORY_LIMIT = 200  # Retain enough samples for stable RSI and MACD
     RSI_PERIOD = 14  # Standard 14-period RSI
-    HISTORY_TRADES_LIMIT = 40  # keep more closed trades for review
+    HISTORY_TRADES_LIMIT = 300  # enough closed trades to judge the strategy
     @classmethod
     def stop_distance_fraction(cls, leverage):
         leverage = float(leverage)
@@ -89,7 +89,7 @@ class PaperTrader:
 
     def save_state(self):
         with self.lock:
-            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open}
+            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders}
             directory = os.path.dirname(os.path.abspath(self.STATE_FILE))
             temp_path = None
             try:
@@ -134,6 +134,13 @@ class PaperTrader:
         loss_per_margin = leverage * (self.stop_distance_fraction(leverage) + 2 * self.TRADE_FEE_PCT)
         return max(0.0, (self.cash[coin] + used) * risk / loss_per_margin - used)
 
+    def log_order(self, coin, action, side, quantity, price, borrow, stop=None, tp=None):
+        """Record the margin order a live mode would need. Nothing is sent to the exchange."""
+        params = {'symbol': self.COINS[coin]['symbol'] + 'USDT', 'side': side, 'type': 'MARKET',
+                  'quantity': round(quantity, 8), 'borrow_quantity': round(max(borrow, 0.0), 8)}
+        self.orders = (self.orders + [{'time': time.time(), 'action': action, 'price': price,
+                                       'stop': stop, 'tp': tp, 'params': params}])[-100:]
+
     def load_state(self):
         defaults = {c: self.INITIAL_CAPITAL / len(self.COINS) for c in self.COINS}
         self.cash = defaults.copy()
@@ -144,6 +151,7 @@ class PaperTrader:
         self.side = {c: 1 for c in self.COINS}
         self.entry_info = {}  # why each open position was entered
         self.trades = []
+        self.orders = []  # dry-run orders: built and logged, never sent
         self.loop_count = 0
         self.risk_profile = 'current'
         self.max_open = 0  # 0 = no limit
@@ -169,6 +177,7 @@ class PaperTrader:
                 self.risk_profile = data['risk_profile']
             self.TRADE_FEE_PCT = float(data.get('fee_pct', self.TRADE_FEE_PCT))
             self.max_open = int(data.get('max_open', 0))
+            self.orders = data.get('orders', [])[-100:]
             lev = data.get('leverage', 3)
             self.LEVERAGE = float(lev) if float(lev) in self.ALLOWED_LEVERAGES else 3.0
             saved_position_leverage = data.get('position_leverage', {})
@@ -585,6 +594,10 @@ class PaperTrader:
                 elif coin in self.entry_info:
                     self.entry_info[coin]['adds'] += 1
                 self.track_best(coin, price)
+                # Long borrows USDT, short borrows the coin itself
+                self.log_order(coin, 'OPEN', 'BUY' if signal > 0 else 'SELL', new_quantity, price,
+                               principal * (leverage - 1) if signal > 0 else new_quantity,
+                               self.effective_stop_price(coin), self.take_profit_price(coin))
                 # reason kept for clarity / future UI; opens are not listed as closed trades
 
     def update_market(self, prices):
@@ -631,6 +644,7 @@ class PaperTrader:
             opened = float(self.position_entry_time.get(coin, 0.0))
             opened_dt = datetime.fromtimestamp(opened) if opened else close_dt
             trade = {'id': time.time_ns(), 'time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'close_time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'open_time': opened_dt.strftime('%Y-%m-%d %H:%M:%S'), 'coin': self.COINS[coin]['symbol'], 'direction': 'LONG' if self.side[coin] > 0 else 'SHORT', 'entry_info': self.entry_info.pop(coin, None), 'quantity': quantity, 'buy_price': entry, 'sell_price': price, 'used_margin': margin, 'gross_pnl': pnl, 'entry_fees': entry_fees, 'exit_fee': exit_fee, 'total_fees': entry_fees + exit_fee, 'net_pnl': net_pnl, 'net_pnl_pct': (net_pnl / margin * 100.0) if margin else 0.0, 'holding_seconds': max(0, close_dt.timestamp() - opened), 'reason': reason}
+            self.log_order(coin, 'CLOSE', 'SELL' if self.side[coin] > 0 else 'BUY', quantity, price, 0.0)
             self.cash[coin] += net_proceeds
             self.holdings[coin] = 0.0
             self.buy_price[coin] = 0.0

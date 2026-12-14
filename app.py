@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, Response, abort, redirect, render_template_string, request
 from trader import PaperTrader
+from exchange import read_account
 
 PASSWORD = os.environ.get('APP_PASSWORD', '')
 BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
@@ -68,6 +69,9 @@ creds = load_secrets()
 
 def telegram_creds():
     return creds.get('tg_token') or BOT_TOKEN, creds.get('tg_chat') or CHAT_ID
+
+
+account = {'data': None, 'error': '', 'time': ''}
 
 
 def mask(value):
@@ -313,7 +317,22 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <select id="coin">{% for m in market %}<option>{{m[0]}}</option>{% endfor %}</select>
 <div id="tf">{% for i in ['1m','5m','15m','1h','4h','1d','1w','1M'] %}<button data-i="{{i}}">{{i}}</button>{% endfor %}</div>
 <canvas id="cv" style="width:100%;height:340px;direction:ltr"></canvas><p id="info" dir="ltr"></p></section>
-<section id="wallet"><h3>{{t.wallet}}</h3><div class="pos">👛 {{t.soon}}</div></section>
+<section id="wallet"><h3>{{t.wallet}}</h3>
+<div class="pos">📝 {{t.paper}}</div>
+<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><b>{{t.connection}}</b><br>
+<button name="do" value="ex_check">{{t.check}}</button>
+{% if account.error %}<p class="r" dir="auto">🔴 {{account.error}} · {{account.time}}</p>{% endif %}
+{% if account.data %}<p class="g">🟢 {{t.connected}} · {{account.time}}</p>
+{% if account.data.canWithdraw %}<p class="r">⚠️ {{t.withdraw_warn}}</p>{% endif %}
+<div class="row"><span>{{t.taker}}</span><b dir="ltr">{{account.data.takerCommission}}</b></div>
+{% for x in account.data.balances if x.free|float > 0 or x.freeze|float > 0 %}<div class="row"><span>{{x.asset}}</span><b dir="ltr">{{'%g'|format(x.free|float)}} (+{{'%g'|format(x.freeze|float)}})</b></div>{% endfor %}{% endif %}</form>
+<div class="pos"><b>{{t.progress}}</b><div class="row"><span>{{t.closed_count}}</span><b dir="ltr">{{trades|length}} / 100</b></div>
+<div class="row"><span>{{t.total_net}}</span><b dir="ltr">{{'%+.2f $'|format(sums.net)}}</b></div>
+<div class="row"><span>{{t.open_net}}</span><b dir="ltr">{{'%+.2f $'|format(opens|sum(attribute='net'))}}</b></div></div>
+<h3>{{t.dry}}</h3>
+{% for o in orders %}<div class="pos" dir="ltr"><b>{{o.action}} {{o.params.side}} {{o.params.symbol}}</b> · {{o.when}}<br>
+<small>qty {{o.params.quantity}} · borrow {{o.params.borrow_quantity}} · price {{'%.6g'|format(o.price)}}{% if o.stop %} · stop {{'%.6g'|format(o.stop)}} · tp {{'%.6g'|format(o.tp)}}{% endif %}</small></div>
+{% else %}<div class="pos">{{t.no_orders}}</div>{% endfor %}</section>
 <section id="settings"><h3>{{t.settings}}</h3>
 {% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}
 <form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
@@ -365,12 +384,12 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&
 
 
 TEXT = {
-    'fa': dict(gross='سود/زیان قبل از کارمزد', net_after='سود خالص (بعد از کارمزد)', total_net='جمع سود خالص', total_fee='جمع کارمزد', wins='معاملات سودده', risk_title='حساسیت و ریسک', risk_current='فعلی (بدون تغییر)', risk_low='محتاط ۵٪', risk_medium='متعادل ۱۰٪', risk_high='جسور ۲۰٪', risk_help='درصد: حداکثر ضرر از بودجه هر ارز اگر حد ضرر بخورد. سیگنال\u200cها تغییر نمی\u200cکنند، فقط حجم معامله.', fee_rate='کارمزد هر طرف (٪)', max_open='حداکثر پوزیشن هم\u200cزمان', unlimited='بدون محدودیت', tg='ربات تلگرام', tg_token='توکن ربات', tg_chat='شناسه چت', test='تست', delete='حذف', exchange='صرافی', ex_help='فعلاً معامله آزمایشی است و از این کلیدها استفاده نمی\u200cشود. کلید بدون دسترسی برداشت بسازید.', saved='✅ ذخیره شد', failed='❌ انجام نشد', sent='✅ پیام تست ارسال شد', home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
+    'fa': dict(paper='حالت کاغذی: هیچ سفارشی به صرافی فرستاده نمی\u200cشود.', connection='اتصال فقط\u200cخواندنی تبدیل', check='بررسی اتصال و موجودی', connected='وصل شد', withdraw_warn='این کلید دسترسی برداشت دارد؛ آن را حذف کنید و کلید بدون برداشت بسازید.', taker='کارمزد تیکر (عدد صرافی)', progress='سنجش استراتژی', closed_count='معاملات بسته\u200cشده', open_net='سود/زیان پوزیشن\u200cهای باز', dry='سفارش\u200cهای آزمایشی (ارسال نشده)', no_orders='هنوز سفارشی ساخته نشده.', gross='سود/زیان قبل از کارمزد', net_after='سود خالص (بعد از کارمزد)', total_net='جمع سود خالص', total_fee='جمع کارمزد', wins='معاملات سودده', risk_title='حساسیت و ریسک', risk_current='فعلی (بدون تغییر)', risk_low='محتاط ۵٪', risk_medium='متعادل ۱۰٪', risk_high='جسور ۲۰٪', risk_help='درصد: حداکثر ضرر از بودجه هر ارز اگر حد ضرر بخورد. سیگنال\u200cها تغییر نمی\u200cکنند، فقط حجم معامله.', fee_rate='کارمزد هر طرف (٪)', max_open='حداکثر پوزیشن هم\u200cزمان', unlimited='بدون محدودیت', tg='ربات تلگرام', tg_token='توکن ربات', tg_chat='شناسه چت', test='تست', delete='حذف', exchange='صرافی', ex_help='معامله کاغذی است؛ کلیدها فقط برای خواندن موجودی استفاده می‌شوند. کلید بدون دسترسی برداشت بسازید.', saved='✅ ذخیره شد', failed='❌ انجام نشد', sent='✅ پیام تست ارسال شد', home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
                mcols=['ارز', 'قیمت $', 'RSI', 'روند ۱۵د'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
-    'en': dict(gross='P/L before fees', net_after='Net profit (after fees)', total_net='Total net profit', total_fee='Total fees', wins='Winning trades', risk_title='Sensitivity and risk', risk_current='Current (unchanged)', risk_low='Careful 5%', risk_medium='Balanced 10%', risk_high='Bold 20%', risk_help='Percent: the most a coin budget loses if the stop is hit. Signals stay the same, only trade size changes.', fee_rate='Fee per side (%)', max_open='Max open positions', unlimited='No limit', tg='Telegram bot', tg_token='Bot token', tg_chat='Chat ID', test='Test', delete='Delete', exchange='Exchange', ex_help='This is still paper trading; these keys are not used yet. Create a key without withdrawal permission.', saved='✅ Saved', failed='❌ Failed', sent='✅ Test message sent', home='Dashboard', opened='Opened', closed='Closed', entry_price='Entry price', exit_price='Exit price', fee='Fees', why_in='Entry reason', why_out='Exit reason', empty='No closed trades yet.', why_long='15m uptrend, RSI={rsi}, MACD bullish', why_short='15m downtrend, RSI={rsi}, MACD bearish', chart='Candle chart', wallet='Wallet', soon='Will be enabled once a real exchange is connected.', home_s='Home', chart_s='Chart', wallet_s='Wallet', positions_s='Positions', history_s='History', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
+    'en': dict(paper='Paper mode: no order is ever sent to the exchange.', connection='Tabdeal read-only connection', check='Check connection and balance', connected='Connected', withdraw_warn='This key can withdraw; delete it and create one without withdrawal.', taker='Taker commission (exchange value)', progress='Strategy check', closed_count='Closed trades', open_net='Open positions P/L', dry='Dry-run orders (not sent)', no_orders='No orders built yet.', gross='P/L before fees', net_after='Net profit (after fees)', total_net='Total net profit', total_fee='Total fees', wins='Winning trades', risk_title='Sensitivity and risk', risk_current='Current (unchanged)', risk_low='Careful 5%', risk_medium='Balanced 10%', risk_high='Bold 20%', risk_help='Percent: the most a coin budget loses if the stop is hit. Signals stay the same, only trade size changes.', fee_rate='Fee per side (%)', max_open='Max open positions', unlimited='No limit', tg='Telegram bot', tg_token='Bot token', tg_chat='Chat ID', test='Test', delete='Delete', exchange='Exchange', ex_help='This is still paper trading; keys are only used to read the balance. Create a key without withdrawal permission.', saved='✅ Saved', failed='❌ Failed', sent='✅ Test message sent', home='Dashboard', opened='Opened', closed='Closed', entry_price='Entry price', exit_price='Exit price', fee='Fees', why_in='Entry reason', why_out='Exit reason', empty='No closed trades yet.', why_long='15m uptrend, RSI={rsi}, MACD bullish', why_short='15m downtrend, RSI={rsi}, MACD bearish', chart='Candle chart', wallet='Wallet', soon='Will be enabled once a real exchange is connected.', home_s='Home', chart_s='Chart', wallet_s='Wallet', positions_s='Positions', history_s='History', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
                total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
@@ -448,6 +467,8 @@ def home():
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,
             masked={k: mask(creds.get(k, '')) for k in SECRET_FIELDS},
             msg=request.args.get('msg') if request.args.get('msg') in ('saved', 'failed', 'sent') else None,
+            account=account,
+            orders=[dict(o, when=datetime.fromtimestamp(o['time'], TEHRAN).strftime('%m-%d %H:%M')) for o in bot.orders[::-1][:30]],
             sums=dict(net=sum(x.get('net_pnl') or 0 for x in bot.trades),
                       fee=sum(x.get('total_fees') or 0 for x in bot.trades),
                       wins=sum((x.get('net_pnl') or 0) > 0 for x in bot.trades)))
@@ -463,6 +484,8 @@ def action():
     elif do == 'close':
         bot.close_all_positions()
     elif do in ('options', 'telegram', 'exchange', 'tg_clear', 'ex_clear', 'tg_test'):
+        if do in ('exchange', 'ex_clear'):
+            account.update(data=None, error='', time='')
         msg = 'saved'
         try:
             if do == 'options':
@@ -482,6 +505,11 @@ def action():
         except (KeyError, ValueError, OSError, requests.RequestException):
             msg = 'failed'
         return redirect(f'/?msg={msg}#settings')
+    elif do == 'ex_check':
+        key, secret = creds.get('ex_key'), creds.get('ex_secret')
+        data, error = read_account(key, secret) if key and secret else (None, 'API Key / Secret?')
+        account.update(data=data, error=error, time=datetime.now(TEHRAN).strftime('%H:%M:%S'))
+        return redirect('/#wallet')
     return redirect('/#settings')
 
 
