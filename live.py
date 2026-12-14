@@ -1,4 +1,4 @@
-"""Real trading on Tabdeal: one coin, buy only. Leverage 1 = spot with OCO; 2..50 = futures (FAPI) with position SL/TP."""
+"""Real trading on Tabdeal: long and (futures only) short. Leverage 1 = spot with OCO; 2..50 = futures (FAPI) with position SL/TP."""
 import hashlib, hmac, json, math, os, threading, time
 from decimal import Decimal, ROUND_DOWN
 from urllib.parse import urlencode
@@ -12,7 +12,7 @@ class Live:
         self.bot, self.keys, self.notify, self.redis = bot, keys, notify, redis
         self.lock = threading.RLock()
         self.path = os.path.join(os.path.dirname(bot.STATE_FILE), 'live_state.json')
-        self.s = dict(on=False, coin='bitcoin', budget=0.0, stop=3.0, tp=6.0, lev=1, auto=False, pos=None, error='', log=[], last=0)
+        self.s = dict(on=False, coin='bitcoin', budget=0.0, stop=3.0, tp=6.0, lev=1, short=False, auto=False, pos=None, error='', log=[], last=0)
         # Upstash (if set) survives Render restarts. A failed or damaged read stops startup on purpose.
         saved = redis('GET', 'papertrader:live') if redis else None
         if not saved and os.path.exists(self.path):
@@ -195,7 +195,8 @@ class Live:
             raise RuntimeError(f'exchange minimum: {max(minimum, float(step) * price) / self.s["lev"]:.4g} USDT margin at {self.s["lev"]}x')
         return symbol, qty
 
-    def futures_buy(self):
+    def futures_buy(self, side=1):
+        """Open a futures position: side 1 = long (BUY), -1 = short (SELL)."""
         symbol, qty = self.check_order_size()
         _, _, tick, _ = self.futures_market()
         lev, price = self.s['lev'], self.bot.last_prices[self.s['coin']]
@@ -203,9 +204,9 @@ class Live:
             raise RuntimeError('a position is already open on this market')
         self.call('POST', '/fapi/v1/leverage', symbol=symbol, leverage=lev)
         cid = f'pt{int(time.time())}'
-        self.s.update(last=time.time(), pos={'symbol': symbol, 'cid': cid, 'ready': False, 'lev': lev})
+        self.s.update(last=time.time(), pos={'symbol': symbol, 'cid': cid, 'ready': False, 'lev': lev, 'side': side, 'opened': time.time()})
         self.save()  # recorded before sending, so a crash is noticed
-        order = self.call('POST', '/fapi/v1/order', symbol=symbol, side='BUY', type='MARKET',
+        order = self.call('POST', '/fapi/v1/order', symbol=symbol, side='BUY' if side > 0 else 'SELL', type='MARKET',
                           quantity=qty, newClientOrderId=cid)
         for _ in range(5):
             found = self.position(symbol)
@@ -219,9 +220,9 @@ class Live:
             entry = float(found.get('entryPrice') or order.get('avgPrice') or 0) or price
             # the stop must trigger well before liquidation (about 100/lev percent away)
             stop_pct = min(self.s['stop'], 50 / lev)
-            stop = self.floor(entry * (1 - stop_pct / 100), tick)
-            tp = self.floor(entry * (1 + self.s['tp'] / 100), tick)
-            self.s['pos'].update(id=found['id'], qty=found['positionAmt'], entry=entry, stop=stop, tp=tp)
+            stop = self.floor(entry * (1 - side * stop_pct / 100), tick)  # short: stop above entry
+            tp = self.floor(entry * (1 + side * self.s['tp'] / 100), tick)  # short: target below entry
+            self.s['pos'].update(id=found['id'], qty=str(found['positionAmt']).lstrip('-'), entry=entry, stop=stop, tp=tp)
             self.save()
             self.call('POST', '/fapi/v1/positionSlTp', positionId=found['id'], symbol=symbol,
                       slPrice=stop, tpPrice=tp, workingType='MARK_PRICE')
@@ -231,7 +232,7 @@ class Live:
             self.s.update(on=False, error=f'SL/TP failed, position closed: {e}'[:150])
             return self.say(self.s['error'])
         self.s['pos']['ready'], self.checked = True, 0
-        self.say(f'BUY {self.s["pos"]["qty"]} {symbol} {lev}x @ {entry:g} | stop {stop} | tp {tp}')
+        self.say(f'{"BUY" if side > 0 else "SHORT"} {self.s["pos"]["qty"]} {symbol} {lev}x @ {entry:g} | stop {stop} | tp {tp}')
 
     def futures_closed(self, why):
         p = self.s['pos']
@@ -240,7 +241,7 @@ class Live:
         self.s['pos'], self.checked = None, 0
         self.say(f'closed {p["symbol"]}: {why}')
 
-    def configure(self, coin, budget, stop, tp, lev=1):
+    def configure(self, coin, budget, stop, tp, lev=1, short=False):
         try:
             budget, stop, tp, lev = float(budget or 0), float(stop), float(tp), int(float(lev or 1))
         except ValueError:
@@ -253,12 +254,13 @@ class Live:
                              (coin not in self.bot.COINS, 'ارز نامعتبر است'),
                              (not 1 <= lev <= 50, 'اهرم باید بین ۱ تا ۵۰ باشد'),
                              (not budget >= 0, 'مبلغ خرید نمی‌تواند منفی باشد'),
+                             (short and lev == 1, 'شورت فقط با اهرم بیشتر از ۱ ممکن است (اسپات نمی‌تواند شورت کند)'),
                              (lev > 1 and budget == 0, 'با اهرم، مبلغ هر خرید نباید صفر باشد (مثلاً ۲)'),
                              (not 0.5 <= stop <= 10, 'حد ضرر باید بین ۰٫۵ تا ۱۰ درصد باشد'),
                              (not 0.5 <= tp <= 30, 'حد سود باید بین ۰٫۵ تا ۳۰ درصد باشد')):
                 if bad:
                     raise ValueError(why)
-            self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, auto=auto, on=False, error='')
+            self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, short=bool(short), auto=auto, on=False, error='')
             self.save()
 
     def enable(self):
@@ -301,17 +303,23 @@ class Live:
             raise RuntimeError(f'exchange minimum: need about {need:g} USDT')
 
     def signals(self):
-        """Coins with a buy signal right now, most oversold first."""
+        """(coin, side) with a signal right now, most extreme RSI first. side 1 = long, -1 = short (futures only)."""
         found = []
+        shorts = self.s.get('short') and self.s['lev'] > 1
         for coin in (self.bot.COINS if self.s['auto'] else [self.s['coin']]):
             price, hist = self.bot.last_prices.get(coin), self.bot.history.get(coin)
             if not price or not hist:
                 continue
             rsi = self.bot.calculate_rsi(hist)
             macd, signal = self.bot.calculate_macd(hist)
-            if rsi is not None and macd is not None and rsi <= 30 and macd > signal and self.bot.trend(coin) == 1:
-                found.append((rsi, coin))
-        return [coin for _, coin in sorted(found)]
+            if rsi is None or macd is None:
+                continue
+            trend = self.bot.trend(coin)
+            if rsi <= 30 and macd > signal and trend == 1:
+                found.append((rsi, coin, 1))
+            elif shorts and rsi >= 70 and macd < signal and trend == -1:
+                found.append((100 - rsi, coin, -1))
+        return [(coin, side) for _, coin, side in sorted(found)]
 
     def spot_minimum(self, minimum):
         """The stop sell must still be above the exchange minimum, or it is rejected."""
@@ -322,15 +330,15 @@ class Live:
         self.s.update(on=False, error=why[:150])
         self.say('HALTED, check Tabdeal by hand: ' + why[:150])
 
-    def buy(self):
+    def buy(self, side=1):
         if self.s['lev'] > 1:
-            return self.futures_buy()
+            return self.futures_buy(side)
         symbol, step, tick, minimum = self.market()
         cid = f'pt{int(time.time())}'
         amount = self.amount()
         if amount < self.spot_minimum(minimum):
             raise RuntimeError('balance too small')
-        self.s.update(last=time.time(), pos={'symbol': symbol, 'cid': cid, 'ready': False})
+        self.s.update(last=time.time(), pos={'symbol': symbol, 'cid': cid, 'ready': False, 'opened': time.time()})
         self.save()  # recorded before sending, so a crash is noticed
         price = self.bot.last_prices[self.s['coin']]
         order = self.call('POST', '/api/v1/order', symbol=symbol, side='BUY', type='MARKET',
@@ -389,8 +397,9 @@ class Live:
                         if not self.position(p['symbol']):
                             return self.futures_closed('closed on exchange (stop, target or liquidation)')
                         price = self.bot.last_prices.get(coin)
-                        if signals_fresh and price and price < float(p['stop']) * 0.998:
-                            self.close('price fell through the stop')
+                        short = p.get('side', 1) < 0
+                        if signals_fresh and price and (price > float(p['stop']) * 1.002 if short else price < float(p['stop']) * 0.998):
+                            self.close('price rose through the stop' if short else 'price fell through the stop')
                         return
                     legs = [self.call('GET', '/r/api/v1/order', symbol=p['symbol'], origClientOrderId=p['cid'] + x)
                             for x in 'ts']
@@ -410,7 +419,7 @@ class Live:
                 if not signals_fresh or time.time() - self.s['last'] <= 900:
                     return
                 failed = None
-                for name in self.signals():
+                for name, side in self.signals():
                     self.s['coin'] = name
                     try:
                         self.check_tradable()  # skip a coin this amount cannot buy
@@ -419,7 +428,7 @@ class Live:
                         continue
                     self.checked = 0
                     try:
-                        return self.buy()
+                        return self.buy(side)
                     except Exception as e:
                         if self.s['pos']:  # an order may have been sent: stop here
                             raise

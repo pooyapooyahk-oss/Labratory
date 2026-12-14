@@ -362,8 +362,14 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
 {% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div><div class="pos">📝 {{t.paper}}</div>
 <h3>{{t.positions}}</h3>
-{% for p in opens %}<div class="pos"><div><b>{{p.coin}}</b> <b class="{{'g' if p.side=='LONG' else 'r'}}">{{p.side}}</b> · {{'%.3g'|format(p.lev)}}x</div>
-{% for label,val,cls in [(t.margin,'$%.2f'|format(p.margin),''),(t.value,'$%.2f'|format(p.value),''),(t.net,'%+.2f $'|format(p.net),'g' if p.net>=0 else 'r'),(t.sl,'%+.2f $'|format(p.sl_usd),'g' if p.sl_usd>=0 else 'r'),(t.tp,'%+.2f $'|format(p.tp_usd),'g')] %}
+{% for p in opens %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if p.net>=0 else '#ef4444'}}">
+<div class="row" style="border:0"><span><b>{{p.coin}}</b> <b class="{{'g' if p.side=='LONG' else 'r'}}">{{p.side}}</b> · {{'%.3g'|format(p.lev)}}x</span><b dir="ltr" class="{{'g' if p.net>=0 else 'r'}}">{{'%+.2f $'|format(p.net)}} ({{'%+.1f'|format(p.net_pct)}}%)</b></div>
+{% for label,val,cls in [(xl.qty,'%.6g'|format(p.qty),''),(xl.entry,'%.6g'|format(p.entry),''),(xl.now,'%.6g'|format(p.price),''),(xl.move,'%+.2f%%'|format(p.move_pct),'g' if p.move_pct>=0 else 'r'),(xl.best,'%.6g'|format(p.best),''),
+ (xl.stop,'%.6g'|format(p.stop)~(' ('~('%+.2f%%'|format(p.stop_pct))~')' if p.stop_pct is not none else ''),'r'),(xl.tp,'%.6g'|format(p.tp)~(' ('~('%+.2f%%'|format(p.tp_pct))~')' if p.tp_pct is not none else ''),'g'),
+ (t.margin,'$%.2f'|format(p.margin),''),(xl.notional,'$%.2f'|format(p.notional),''),(t.value,'$%.2f'|format(p.value),''),
+ (t.net,'%+.2f $'|format(p.net),'g' if p.net>=0 else 'r'),(t.sl,'%+.2f $'|format(p.sl_usd),'g' if p.sl_usd>=0 else 'r'),(t.tp,'%+.2f $'|format(p.tp_usd),'g'),
+ (xl.fees,'$%.4f'|format(p.entry_fees),''),(xl.exit_fee,'$%.4f'|format(p.exit_fee_est),''),
+ (xl.opened,p.opened,''),(xl.held,p.held,''),(xl.rsi_in,p.rsi_in if p.rsi_in is not none else '—',''),(xl.adds,p.adds,'')] %}
 <div class="row"><span>{{label}}</span><b class="{{cls}}" dir="ltr">{{val}}</b></div>{% endfor %}</div>{% endfor %}
 <h3>{{t.history}}</h3>
 {% if sums.count %}<div class="pos"><div class="row"><span>{{t.total_net}}</span><b dir="ltr" class="{{'g' if sums.net>=0 else 'r'}}">{{'%+.2f $'|format(sums.net)}}</b></div>
@@ -380,7 +386,11 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 {% for o in orders %}<div class="pos" dir="ltr"><b>{{o.action}} {{o.params.side}} {{o.params.symbol}}</b> · {{o.when}}<br>
 <small>qty {{o.params.quantity}} · borrow {{o.params.borrow_quantity}} · price {{'%.6g'|format(o.price)}}{% if o.stop %} · stop {{'%.6g'|format(o.stop)}} · tp {{'%.6g'|format(o.tp)}}{% endif %}</small></div>
 {% else %}<div class="pos">{{t.no_orders}}</div>{% endfor %}</section>
-<section id="positions">{% set p = real.pos if real.pos and real.pos.ready else none %}{% set px = prices.get(real.coin) %}<h3>پوزیشن باز</h3>{% if p %}<div class="pos" dir="ltr">{{p.symbol}} · qty {{p.qty}} · entry {{p.entry}} · stop {{p.stop}} · tp {{p.tp}}{% if px %} · now {{'%.6g'|format(px)}} ({{'%+.2f'|format((px/p.entry-1)*100)}}%){% endif %}</div>{% else %}<div class="pos">ندارد</div>{% endif %}
+<section id="positions"><h3>پوزیشن باز (واقعی)</h3>{% if real_card %}{% set c = real_card %}<div class="pos" style="border-inline-start:5px solid {{'#f59e0b' if not c.ready else ('#22c55e' if c.pnl is none or c.pnl>=0 else '#ef4444')}}">
+<div class="row" style="border:0"><span dir="ltr"><b>{{c.symbol}}</b> <b class="{{'g' if c.side=='LONG' else 'r'}}">{{c.side}}</b> · {{c.lev}}x</span>{% if c.pnl is not none %}<b dir="ltr" class="{{'g' if c.pnl>=0 else 'r'}}">{{'%+.3f $'|format(c.pnl)}} ({{'%+.1f'|format(c.pnl_pct)}}%)</b>{% endif %}</div>
+{% if not c.ready %}<div class="row"><span>⚠️ سفارش فرستاده شده ولی حد ضرر/سود هنوز تأیید نشده</span></div>{% endif %}
+{% for label,val in c.rows %}<div class="row"><span>{{label}}</span><b dir="ltr">{{val}}</b></div>{% endfor %}
+<div class="row"><span><small>سود/زیان تخمینی است و کارمزد را شامل نمی‌شود.</small></span></div></div>{% else %}<div class="pos">پوزیشن باز واقعی ندارید.</div>{% endif %}
 </section>
 <section id="history"><h3>تاریخچه واقعی</h3>{% for x in real.trades %}<div class="pos" dir="ltr">{{x.time}} {{x.symbol}} · {{'%.6g'|format(x.entry)}} → {{'%.6g'|format(x.exit) if x.exit else '?'}} · <b>{{'%+.2f $'|format(x.pnl) if x.pnl is not none else '?'}}</b> · {{x.why}}</div>{% else %}<div class="pos">هنوز معامله‌ای نیست</div>{% endfor %}
 </section>
@@ -415,6 +425,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <p>حد ضرر ٪ <input type="number" step="any" name="stop" value="{{real.stop}}"></p>
 <p>حد سود ٪ <input type="number" step="any" name="tp" value="{{real.tp}}"></p>
 <p>اهرم (۱ = اسپات، تا ۵۰) <input type="number" min="1" max="50" step="1" name="lev" value="{{real.lev}}"></p>
+<p dir="auto"><label><input type="checkbox" name="short" value="1" {{'checked' if real.short}}> 📉 فروش تعهدی (شورت) هم باز شود — فقط با اهرم بیشتر از ۱</label></p>
 <p dir="auto">⚠️ در ۵۰ برابر، حدود ۲٪ حرکت خلاف جهت کل وجه تضمین را می‌برد؛ برای همین حد ضرر خودکار حداکثر (۵۰ تقسیم بر اهرم)٪ است. با اهرم، مبلغ خرید یعنی وجه تضمین در کیف اهرم‌دار و نباید صفر باشد.</p><button name="do" value="live_save">ذخیره</button></form>
 <form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
 <button name="do" value="live_on" onclick="return confirm('با پول واقعی روشن شود؟')">روشن کردن</button>
@@ -514,13 +525,78 @@ def history_cards(lang):
     return cards
 
 
+
+XL = {'fa': dict(qty='مقدار', entry='قیمت ورود', now='قیمت فعلی', move='تغییر قیمت (به نفع پوزیشن)', best='بهترین قیمت از ورود', notional='ارزش کل پوزیشن',
+                  fees='کارمزد ورود پرداخت‌شده', exit_fee='کارمزد خروج (تخمینی)', opened='زمان ورود (تهران)', held='مدت نگه‌داری',
+                  rsi_in='RSI هنگام ورود', adds='تعداد افزودن به پوزیشن', stop='قیمت حد ضرر', tp='قیمت حد سود', pct='سود/زیان خالص (٪ از سرمایه)'),
+      'en': dict(qty='Quantity', entry='Entry price', now='Current price', move='Price move (in favour)', best='Best price since entry', notional='Position value',
+                  fees='Entry fees paid', exit_fee='Exit fee (estimate)', opened='Opened (Tehran)', held='Held for',
+                  rsi_in='RSI at entry', adds='Times added to', stop='Stop price', tp='Take-profit price', pct='Net P/L (% of margin)')}
+
+def held_text(seconds, lang):
+    m = int(max(0, seconds) // 60)
+    d, h, mm = m // 1440, m % 1440 // 60, m % 60
+    parts = ([f'{d}{"روز" if lang == "fa" else "d"}'] if d else []) + ([f'{h}{"ساعت" if lang == "fa" else "h"}'] if h else []) + [f'{mm}{"دقیقه" if lang == "fa" else "m"}']
+    return ' '.join(parts)
+
+
+def real_position_card():
+    """Everything about the real open position, ready to show as one card (None if there is none)."""
+    p = live.s['pos']
+    if not p:
+        return None
+    sym = p['symbol'].replace('_', '')
+    coin = next((c for c, i in bot.COINS.items() if i['symbol'] + 'USDT' == sym), live.s['coin'])
+    px = bot.last_prices.get(coin)
+    side, lev = p.get('side', 1), p.get('lev', 1)
+    try:
+        entry, qty = float(p.get('entry') or 0), float(p.get('qty') or 0)
+    except ValueError:
+        entry = qty = 0.0
+    stop, tp = float(p.get('stop') or 0), float(p.get('tp') or 0)
+    notional = entry * qty
+    margin = notional / lev if lev else notional
+    pnl = side * (px - entry) * qty if px and entry else None
+    pct = lambda a, b: side * (a / b - 1) * 100 if a and b else None
+    f = lambda v, fmt='%.6g': (fmt % v) if v is not None else '—'
+    sign = lambda v, fmt: (fmt % v) if v is not None else '—'
+    rows = [('نوع', ('اسپات' if lev == 1 else f'فیوچرز {lev}x')),
+            ('مقدار', f(qty)), ('قیمت ورود', f(entry)), ('قیمت فعلی', f(px)),
+            ('تغییر قیمت (به نفع پوزیشن)', sign(pct(px, entry), '%+.2f%%')),
+            ('حد ضرر', f'{p.get("stop", "—")}  ({sign(pct(stop, entry), "%+.2f%%")})'),
+            ('حد سود', f'{p.get("tp", "—")}  ({sign(pct(tp, entry), "%+.2f%%")})'),
+            ('وجه تضمین (سرمایه درگیر)', f(margin, '%.2f $')), ('ارزش کل پوزیشن', f(notional, '%.2f $'))]
+    if lev > 1 and entry:
+        rows.append(('قیمت تقریبی لیکویید شدن', f(entry * (1 - side / lev), '%.6g')))
+    if p.get('opened'):
+        rows += [('زمان ورود', datetime.fromtimestamp(p['opened'], TEHRAN).strftime('%m-%d %H:%M') + ' (تهران)'),
+                 ('مدت نگه‌داری', held_text(time.time() - p['opened'], 'fa'))]
+    if p.get('id'):
+        rows.append(('شناسه پوزیشن', str(p['id'])))
+    return dict(symbol=p['symbol'], ready=bool(p.get('ready')), side='LONG' if side > 0 else 'SHORT', lev=lev,
+                pnl=pnl, pnl_pct=(pnl / margin * 100 if pnl is not None and margin else None), rows=rows)
+
+
 @app.get('/')
 def home():
     with bot.lock:
         opens = [p for p in (bot.position_snapshot(c) for c in bot.COINS) if p]
         cash = sum(bot.cash.values())
+        lang0 = request.cookies.get('lang')
         for p in opens:
             p['value'] = p['margin'] + p['net']
+            c, d = p['id'], bot.side[p['id']]
+            started = float(bot.position_entry_time.get(c) or 0)
+            info = bot.entry_info.get(c) or {}
+            p['notional'] = p['qty'] * p['price']
+            p['move_pct'] = d * (p['price'] / p['entry'] - 1) * 100 if p['entry'] else 0.0
+            p['opened'] = datetime.fromtimestamp(started, TEHRAN).strftime('%m-%d %H:%M') if started else '—'
+            p['held'] = held_text(time.time() - started, lang0 if lang0 in TEXT else 'fa') if started else '—'
+            p['rsi_in'] = info.get('rsi')
+            p['adds'] = info.get('adds', 0)
+            p['stop_pct'] = d * (p['stop'] / p['entry'] - 1) * 100 if p['entry'] and p['stop'] else None
+            p['tp_pct'] = d * (p['tp'] / p['entry'] - 1) * 100 if p['entry'] and p['tp'] else None
+            p['best'] = p['high']
             for key, price in (('sl_usd', p['stop']), ('tp_usd', p['tp'])):
                 d = bot.side[p['id']]
                 p[key] = (d * (price - p['entry']) * p['qty'] - p['entry_fees']
@@ -537,7 +613,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
-            PAGE, short=bot.allow_short, real=live.s, note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
+            PAGE, short=bot.allow_short, real=live.s, real_card=real_position_card(), xl=XL[lang], note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,
@@ -564,7 +640,7 @@ def action():
         live.note = ''
         try:
             if do == 'live_save':
-                live.configure(*(request.form[k] for k in ('coin', 'budget', 'stop', 'tp', 'lev')))
+                live.configure(*(request.form[k] for k in ('coin', 'budget', 'stop', 'tp', 'lev')), short=bool(request.form.get('short')))
             elif do == 'live_on':
                 live.enable()
             elif do == 'live_stop':
