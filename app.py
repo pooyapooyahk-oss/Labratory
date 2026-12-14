@@ -65,6 +65,7 @@ def telegram(text):
 
 
 conn = {'tabdeal': (None, '…'), 'binance': (None, '…'),
+        'exit': (None, '…'),
         'storage': (None, '…' if REDIS_URL else 'Upstash not set')}  # (ok, detail)
 HOSTS = ('https://data-api.binance.vision', 'https://api.binance.com')
 
@@ -104,6 +105,27 @@ def seed():
     return good == len(coins)
 
 
+def fetch_exit(coin):
+    for host in HOSTS:
+        try:
+            r = requests.get(host + '/api/v3/klines', timeout=6,
+                             params={'symbol': bot.COINS[coin]['symbol'] + 'USDT', 'interval': '15m', 'limit': 150})
+            r.raise_for_status()
+            rows = [x for x in r.json() if x[6] / 1000 < time.time()]  # closed candles only
+            return coin, ([float(x[4]) for x in rows], rows[-1][6] / 1000)
+        except Exception:
+            pass
+    return coin, None
+
+
+def refresh_exit_candles():
+    with ThreadPoolExecutor(10) as pool:
+        got = {c: v for c, v in pool.map(fetch_exit, bot.COINS) if v}
+    with bot.lock:
+        bot.exit_candles.update(got)
+    conn['exit'] = (len(got) == len(bot.COINS), f'{len(got)}/{len(bot.COINS)} · {time.strftime("%H:%M:%S")} UTC')
+
+
 def tabdeal_error():
     try:
         requests.get('https://api1.tabdeal.org/r/api/v1/depth',
@@ -115,7 +137,7 @@ def tabdeal_error():
 
 def worker():
     global status
-    seeded, last_try = False, 0
+    seeded, last_try, last_exit = False, 0, 0
     with bot.lock:
         seen = {t.get('id') for t in bot.trades}
     while True:
@@ -124,6 +146,9 @@ def worker():
                 last_try = time.time()
                 status = 'Fetching candles…'
                 seeded = seed()
+            if time.time() - last_exit > 60:
+                last_exit = time.time()
+                refresh_exit_candles()
             if running.is_set():
                 status = 'Fetching live prices (can take 1 min)…'
                 prices, source = bot.get_prices()
@@ -231,12 +256,12 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings')l
 
 
 TEXT = {
-    'fa': dict(home='داشبورد', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
+    'fa': dict(home='داشبورد', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل خروج ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
                mcols=['ارز', 'قیمت $', 'RSI', 'MACD'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
-    'en': dict(home='Dashboard', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
+    'en': dict(home='Dashboard', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m exit candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
                total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],

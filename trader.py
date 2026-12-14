@@ -82,6 +82,7 @@ class PaperTrader:
             if not math.isfinite(float(initial_capital)) or float(initial_capital) <= 0:
                 raise ValueError('initial_capital must be a finite positive amount')
             self.INITIAL_CAPITAL = float(initial_capital)
+        self.exit_candles = {}  # coin -> (15m closes, last close time)
         self.load_state()
 
     def save_state(self):
@@ -468,13 +469,19 @@ class PaperTrader:
                 self.track_best(coin, price)
                 reason = self.price_exit(coin, price)
                 in_profit = d * (price - entry) >= entry * self.FEE_BUFFER_PCT
-                # Indicator exits only when already in profit (mirrored for shorts)
-                if not reason and in_profit:
-                    if (rsi >= self.RSI_EXIT) if d > 0 else (rsi <= 100 - self.RSI_EXIT):
-                        reason = 'RSI exit in profit'
-                    elif (macd < macd_signal and rsi >= self.RSI_MACD_EXIT_MIN) if d > 0 else (
-                            macd > macd_signal and rsi <= 100 - self.RSI_MACD_EXIT_MIN):
-                        reason = 'MACD exit in profit'
+                # Indicator exits: in profit only, judged on closed 15m candles
+                # (at least one candle must have closed since the position opened)
+                closes, closed_at = self.exit_candles.get(coin, ([], 0.0))
+                if (not reason and in_profit and closed_at > self.position_entry_time.get(coin, 0.0)
+                        and time.time() - closed_at < 1800):
+                    x_rsi = self.calculate_rsi(closes, period=self.RSI_PERIOD)
+                    x_macd, x_sig = self.calculate_macd(closes)
+                    if x_rsi is not None and x_macd is not None:
+                        if (x_rsi >= self.RSI_EXIT) if d > 0 else (x_rsi <= 100 - self.RSI_EXIT):
+                            reason = '15m RSI exit in profit'
+                        elif (x_macd < x_sig and x_rsi >= self.RSI_MACD_EXIT_MIN) if d > 0 else (
+                                x_macd > x_sig and x_rsi <= 100 - self.RSI_MACD_EXIT_MIN):
+                            reason = '15m MACD exit in profit'
                 if reason:
                     self.close_position(coin, price, reason)
                     return
