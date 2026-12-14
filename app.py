@@ -406,7 +406,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <section id="settings"><h3>{{t.settings}}</h3>
 {% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}
 <h3>🔴 ربات واقعی (پول واقعی)</h3>
-<div class="pos">وضعیت: <b>{{'روشن' if real.on else 'خاموش'}}</b>{% if real.error %}<p class="r" dir="auto">{{real.error}}</p>{% endif %}
+<div class="pos">وضعیت: <b>{{'روشن' if real.on else 'خاموش'}}</b>{% if real.error %}<p class="r" dir="auto">{{real.error}}</p>{% endif %}{% if note %}<p class="r" dir="auto">ذخیره نشد: {{note}}</p>{% endif %}
 {% if real.pos %}<p dir="ltr">{{real.pos.symbol}} qty {{real.pos.qty}} · entry {{real.pos.entry}} · stop {{real.pos.stop}} · tp {{real.pos.tp}}</p>{% endif %}</div>
 <form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
 <p>ارز <select name="coin">{% for c,i in all_coins.items() %}<option value="{{c}}" {{'selected' if c==real.coin}}>{{i.symbol}}</option>{% endfor %}</select></p>
@@ -536,7 +536,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
-            PAGE, short=bot.allow_short, real=live.s, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
+            PAGE, short=bot.allow_short, real=live.s, note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,
@@ -560,6 +560,7 @@ def home():
 def action():
     do = request.form.get('do')
     if do and do.startswith('live_'):
+        live.note = ''
         try:
             if do == 'live_save':
                 live.configure(*(request.form[k] for k in ('coin', 'budget', 'stop', 'tp', 'lev')))
@@ -569,8 +570,10 @@ def action():
                 live.emergency()
             elif do == 'live_forget':
                 live.forget()
-        except (KeyError, ValueError):
-            abort(400)
+        except KeyError:
+            live.note = 'فرم قدیمی است؛ صفحه را تازه کنید'
+        except ValueError as e:
+            live.note = str(e)
         return redirect('/#settings')
     if do == 'start':
         running.set()

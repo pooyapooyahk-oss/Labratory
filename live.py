@@ -26,6 +26,7 @@ class Live:
         self.s.setdefault('trades', [])
         self.wallet = dict(usdt=None, coin=0.0, time='', error='')
         self.checked = 0
+        self.note = ''  # why the last settings save was refused (display only)
 
     def save(self):
         with open(self.path + '.tmp', 'w') as f:
@@ -178,12 +179,20 @@ class Live:
         self.say(f'closed {p["symbol"]}: {why}')
 
     def configure(self, coin, budget, stop, tp, lev=1):
-        budget, stop, tp, lev = float(budget), float(stop), float(tp), int(lev)
-        if not 1 <= lev <= 50 or (lev > 1 and budget <= 0):
-            raise ValueError('leverage is 1..50 and needs a margin amount above zero')
+        try:
+            budget, stop, tp, lev = float(budget or 0), float(stop), float(tp), int(float(lev or 1))
+        except ValueError:
+            raise ValueError('یکی از کادرها خالی است یا عدد نیست')
         with self.lock:
-            if self.s['pos'] or coin not in self.bot.COINS or not (budget >= 0 and 0.5 <= stop <= 10 and 0.5 <= tp <= 30):
-                raise ValueError('bad settings or position open')
+            for bad, why in ((self.s['pos'], 'تا وقتی پوزیشن باز است تنظیمات عوض نمی‌شود'),
+                             (coin not in self.bot.COINS, 'ارز نامعتبر است'),
+                             (not 1 <= lev <= 50, 'اهرم باید بین ۱ تا ۵۰ باشد'),
+                             (not budget >= 0, 'مبلغ خرید نمی‌تواند منفی باشد'),
+                             (lev > 1 and budget == 0, 'با اهرم، مبلغ هر خرید نباید صفر باشد (مثلاً ۲)'),
+                             (not 0.5 <= stop <= 10, 'حد ضرر باید بین ۰٫۵ تا ۱۰ درصد باشد'),
+                             (not 0.5 <= tp <= 30, 'حد سود باید بین ۰٫۵ تا ۳۰ درصد باشد')):
+                if bad:
+                    raise ValueError(why)
             self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, on=False)
             self.save()
 
