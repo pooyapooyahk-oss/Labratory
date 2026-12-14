@@ -202,7 +202,7 @@ def auth():
 
 PAGE = '''<!doctype html><html lang="{{lang}}" dir="{{'rtl' if lang=='fa' else 'ltr'}}" translate="no" class="notranslate">
 <meta charset="utf-8"><meta name="google" content="notranslate">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>PaperTrader</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>ماشین پولسازی پویا</title>
 <style>body{font-family:Tahoma,sans-serif;background:#0d141d;color:#e4edf7;margin:12px}
 header{display:flex;align-items:center;gap:12px}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px;border-bottom:1px solid #263445;text-align:center}
@@ -225,7 +225,7 @@ button[value=start]{background:#047857}button[value=stop],button[value=close]{ba
 .pos{background:#ffffff0d;border-radius:14px;padding:12px;margin-bottom:10px}
 .row{display:flex;justify-content:space-between;padding:4px 0;border-top:1px solid #ffffff14}
 </style>
-<header><button id="menu" aria-label="menu">☰</button><h3>PaperTrader</h3></header>
+<header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">ماشین پولسازی پویا</h3></header>
 <nav id="nav">{% for k in ['home','positions','history','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
 <p><small dir="auto">{{status}}</small></p>
 <div style="background:#162231;border-radius:8px;padding:8px;font-size:13px">{% for name,c in conn.items() %}
