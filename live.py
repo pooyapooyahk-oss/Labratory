@@ -562,6 +562,9 @@ class Live:
                 found.append((rsi, coin, 1))
             elif shorts and rsi >= 70 and macd < signal and trend == -1:
                 found.append((100 - rsi, coin, -1))
+            elif (shorts and getattr(self.bot, 'MOMENTUM_SHORT', False) and trend == -1 and macd < signal and 20 < rsi < 50
+                  and len(hist) >= 10 and price < min(hist[-10:])):
+                found.append((50 + rsi, coin, -1))  # breakdown short; sorts after overbought-bounce shorts
         return [(coin, side) for _, coin, side in sorted(found)]
 
     def spot_minimum(self, minimum):

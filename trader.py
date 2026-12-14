@@ -46,6 +46,7 @@ class PaperTrader:
     BASE_ALLOCATION_PCT = ALLOCATION_PCT  # Fraction of available cash budgeted per entry (tune 0.50-0.95).
     MIN_CASH_BUFFER_PCT = 0.05  # Keep at least 5% of available cash uncommitted for costs/slippage.
     MIN_SPEND_USD = 2.0  # Ignore dust entries
+    MOMENTUM_SHORT = True  # also SHORT a breakdown in a 15m downtrend (not only an overbought bounce)
     RSI_EXIT = 70  # optional exit only when already in profit
     RSI_MACD_EXIT_MIN = 50  # MACD exit only if RSI recovered and trade is green
     BREAKEVEN_R = 1.0  # after +1R favorable move, stop at least at entry
@@ -675,6 +676,9 @@ class PaperTrader:
             current_time = time.time()
             # LONG: oversold + bullish MACD. SHORT: overbought + bearish MACD.
             signal = 1 if rsi <= 30 and macd > macd_signal else -1 if rsi >= 70 and macd < macd_signal else 0
+            if (not signal and self.MOMENTUM_SHORT and macd < macd_signal and 20 < rsi < 50
+                    and len(self.history[coin]) >= 10 and price < min(self.history[coin][-10:])):
+                signal = -1  # breakdown: price under the lowest close of the last 10 candles while the trend is down
             if quantity > 0 and signal != self.side[coin]:
                 signal = 0  # never add against an open position
             if signal < 0 and not self.allow_short:
