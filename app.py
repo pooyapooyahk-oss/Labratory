@@ -481,6 +481,7 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 {% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}
 <h3>🔴 ربات واقعی (پول واقعی) <small>نسخه ۱۰</small></h3>{% if real.listed %}<div class="pos">ارزهای دارای اهرم حرفه‌ای: <b dir="ltr">{{real.listed|join(' · ')}}</b></div>{% endif %}
 <div class="pos">وضعیت: <b>{{'روشن' if real.on else 'خاموش'}}</b>{% if real.error %}<p class="r" dir="auto">{{real.error}}</p>{% endif %}{% if note %}<p class="r" dir="auto">ذخیره نشد: {{note}}</p>{% endif %}
+{% if diag[0] or diag[1] %}<div class="pos"><b>🔍 چرا وارد نمی‌شود؟</b>{% for g in diag[0] %}<p class="r" dir="auto">⛔ {{g}}</p>{% endfor %}{% for l in diag[1] %}<p dir="auto"><small>{{l}}</small></p>{% endfor %}</div>{% endif %}
 {% if real.pos %}<p dir="ltr">{{real.pos.symbol}} qty {{real.pos.qty}} · entry {{real.pos.entry}} · stop {{real.pos.stop}} · tp {{real.pos.tp}}</p>{% endif %}</div>
 <form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
 <p>ارز <select name="coin"><option value="auto" {{'selected' if real.auto}}>همه ارزها (خودکار)</option>{% for c,i in all_coins.items() %}<option value="{{c}}" {{'selected' if c==real.coin and not real.auto}}>{{i.symbol}}</option>{% endfor %}</select></p>
@@ -692,7 +693,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
-            PAGE, short=bot.allow_short, real=live.s, real_card=real_position_card(), xl=XL[lang], note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl, real_closed_pnl=real_closed_pnl,
+            PAGE, short=bot.allow_short, real=live.s, diag=live.diagnose(), real_card=real_position_card(), xl=XL[lang], note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl, real_closed_pnl=real_closed_pnl,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,

@@ -567,6 +567,60 @@ class Live:
                 found.append((50 + rsi, coin, -1))  # breakdown short; sorts after overbought-bounce shorts
         return [(coin, side) for _, coin, side in sorted(found)]
 
+    def diagnose(self):
+        """Why the bot is (not) entering right now. Reads memory only, no exchange calls. Returns (gates, per_coin_lines)."""
+        s, now, gates = self.s, time.time(), []
+        if not all(self.keys()):
+            gates.append('کلید API تبدیل ثبت نشده')
+        if not s['on']:
+            gates.append('ربات خاموش است (بعد از هر بسته‌شدن معامله خودکار خاموش می‌شود؛ دوباره «روشن کردن» بزن)')
+        if s['pos']:
+            gates.append('یک پوزیشن باز است؛ تا بسته نشود وارد معامله جدید نمی‌شود')
+        if s['error']:
+            gates.append('خطای ثبت‌شده: ' + str(s['error']))
+        wait = 900 - (now - (s.get('last') or 0))
+        if wait > 0:
+            gates.append(f'فاصلهٔ اجباری بین ورودها: {int(wait // 60)}:{int(wait % 60):02d} دیگر مانده')
+        shorts = bool(s.get('short')) and s['lev'] > 1
+        if not shorts:
+            gates.append('شورت غیرفعال است (باید «شورت» روشن و اهرم بیشتر از ۱ باشد)')
+        lines = []
+        for coin in (self.bot.COINS if s['auto'] else [s['coin']]):
+            name = self.bot.COINS[coin]['symbol']
+            price, hist = self.bot.last_prices.get(coin), self.bot.history.get(coin)
+            if not price or not hist:
+                lines.append(f'{name}: قیمت یا تاریخچه هنوز نیامده')
+                continue
+            rsi = self.bot.calculate_rsi(hist)
+            macd, sig = self.bot.calculate_macd(hist)
+            if rsi is None or macd is None or sig is None:
+                lines.append(f'{name}: تاریخچه برای RSI/MACD کافی نیست ({len(hist)} کندل)')
+                continue
+            trend = self.bot.trend(coin)
+            low10 = min(hist[-10:])
+            tname = {1: 'صعودی', -1: 'نزولی', 0: 'نامشخص (کندل ۱۵د کهنه یا کم)'}.get(trend, '؟')
+            facts = f'RSI {rsi:.0f} · MACD {"بالای" if macd > sig else "زیر"} سیگنال · روند {tname} · قیمت {"زیر" if price < low10 else "بالای"} کف ۱۰ کندل'
+            if rsi <= 30 and macd > sig and trend == 1:
+                verdict = '✅ سیگنال لانگ'
+            elif rsi >= 70 and macd < sig and trend == -1:
+                verdict = '✅ سیگنال شورت (برگشت)' if shorts else '⛔ سیگنال شورت ولی شورت غیرفعال'
+            elif (getattr(self.bot, 'MOMENTUM_SHORT', False) and trend == -1 and macd < sig and 20 < rsi < 50 and price < low10):
+                verdict = '✅ سیگنال شورت (شکست)' if shorts else '⛔ سیگنال شورت ولی شورت غیرفعال'
+            else:
+                miss = []
+                if trend == -1:
+                    if not macd < sig: miss.append('MACD هنوز زیر سیگنال نیست')
+                    if not 20 < rsi < 50 and not rsi >= 70: miss.append('RSI بیرون محدودهٔ ۲۰ تا ۵۰')
+                    if not price < low10: miss.append('قیمت هنوز زیر کف ۱۰ کندل نرفته')
+                elif trend == 1:
+                    if not rsi <= 30: miss.append('RSI هنوز ≤ ۳۰ نیست')
+                    if not macd > sig: miss.append('MACD هنوز بالای سیگنال نیست')
+                else:
+                    miss.append('روند ۱۵د نامشخص است')
+                verdict = '— بدون سیگنال: ' + '، '.join(miss)
+            lines.append(f'{name}: {verdict} | {facts}')
+        return gates, lines
+
     def spot_minimum(self, minimum):
         """The stop sell must still be above the exchange minimum, or it is rejected."""
         return minimum * (1 + self.s['stop'] / 100 + 0.01)
