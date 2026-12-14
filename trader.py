@@ -623,8 +623,8 @@ class PaperTrader:
             stop = self.effective_stop_price(coin)
             tp = self.take_profit_price(coin)
             gross = self.side[coin] * (px - entry) * qty
-            # estimate remaining exit fee on notional; entry fees already paid
-            exit_fee_est = qty * px * self.TRADE_FEE_PCT
+            # Remaining exit fee (conservative: taker). Entry fees already paid from cash.
+            exit_fee_est = qty * px * self.fee_rate('sl')
             entry_fees = float(self.position_entry_fees.get(coin, 0.0) or 0.0)
             net = gross - entry_fees - exit_fee_est
             net_pct = (net / margin * 100.0) if margin else 0.0

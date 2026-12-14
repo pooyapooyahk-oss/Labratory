@@ -358,7 +358,8 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <div class="card c1">💰 {{t.total}}<b dir="ltr">${{'{:,.2f}'.format(total)}}</b></div>
 <div class="card c2">💵 {{t.cash}}<b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
 <div class="card c3">🪙 {{t.crypto}}<b dir="ltr">${{'{:,.2f}'.format(total-cash)}}</b></div>
-<div class="card {{'c4' if pnl>=0 else 'c5'}}">{{'📈' if pnl>=0 else '📉'}} {{t.pnl}}<b dir="ltr">{{'{:+,.2f}'.format(pnl)}}</b></div></div>
+<div class="card {{'c4' if pnl>=0 else 'c5'}}">{{'📈' if pnl>=0 else '📉'}} {{t.pnl}}<b dir="ltr">{{'{:+,.2f}'.format(pnl)}}</b></div>
+<div class="card {{'c4' if open_pnl>=0 else 'c5'}}">{{'📈' if open_pnl>=0 else '📉'}} {{t.open_net}}<b dir="ltr">{{'{:+,.2f}'.format(open_pnl)}}</b></div></div>
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
 {% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div><div class="pos">📝 {{t.paper}}</div>
 <h3>{{t.positions}}</h3>
@@ -367,7 +368,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 {% for label,val,cls in [(xl.qty,'%.6g'|format(p.qty),''),(xl.entry,'%.6g'|format(p.entry),''),(xl.now,'%.6g'|format(p.price),''),(xl.move,'%+.2f%%'|format(p.move_pct),'g' if p.move_pct>=0 else 'r'),(xl.best,'%.6g'|format(p.best),''),
  (xl.stop,'%.6g'|format(p.stop)~(' ('~('%+.2f%%'|format(p.stop_pct))~')' if p.stop_pct is not none else ''),'r'),(xl.tp,'%.6g'|format(p.tp)~(' ('~('%+.2f%%'|format(p.tp_pct))~')' if p.tp_pct is not none else ''),'g'),
  (t.margin,'$%.2f'|format(p.margin),''),(xl.notional,'$%.2f'|format(p.notional),''),(t.value,'$%.2f'|format(p.value),''),
- (t.net,'%+.2f $'|format(p.net),'g' if p.net>=0 else 'r'),(t.sl,'%+.2f $'|format(p.sl_usd),'g' if p.sl_usd>=0 else 'r'),(t.tp,'%+.2f $'|format(p.tp_usd),'g'),
+ (t.net_after,'%+.2f $'|format(p.net),'g' if p.net>=0 else 'r'),(t.sl,'%+.2f $'|format(p.sl_usd),'g' if p.sl_usd>=0 else 'r'),(t.tp,'%+.2f $'|format(p.tp_usd),'g'),
  (xl.fees,'$%.4f'|format(p.entry_fees),''),(xl.exit_fee,'$%.4f'|format(p.exit_fee_est),''),
  (xl.opened,p.opened,''),(xl.held,p.held,''),(xl.rsi_in,p.rsi_in if p.rsi_in is not none else '—',''),(xl.adds,p.adds,'')] %}
 <div class="row"><span>{{label}}</span><b class="{{cls}}" dir="ltr">{{val}}</b></div>{% endfor %}</div>{% endfor %}
@@ -584,7 +585,8 @@ def home():
         cash = sum(bot.cash.values())
         lang0 = request.cookies.get('lang')
         for p in opens:
-            p['value'] = p['margin'] + p['net']
+            # Equity of the position after estimated exit fee (entry fees already left cash)
+            p['value'] = p['margin'] + p['gross'] - p['exit_fee_est']
             c, d = p['id'], bot.side[p['id']]
             started = float(bot.position_entry_time.get(c) or 0)
             info = bot.entry_info.get(c) or {}
@@ -601,7 +603,9 @@ def home():
                 d = bot.side[p['id']]
                 p[key] = (d * (price - p['entry']) * p['qty'] - p['entry_fees']
                           - p['qty'] * price * bot.fee_rate('tp' if key == 'tp_usd' else 'sl'))
-        total = cash + sum(p['margin'] + p['gross'] for p in opens)
+        # Mark-to-market after estimated exit fees on open positions
+        total = cash + sum(p['margin'] + p['gross'] - p['exit_fee_est'] for p in opens)
+        open_pnl = sum(p['net'] for p in opens)
         market = []
         for c, info in bot.COINS.items():
             price, h = bot.last_prices.get(c), bot.history[c]
@@ -613,7 +617,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
-            PAGE, short=bot.allow_short, real=live.s, real_card=real_position_card(), xl=XL[lang], note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
+            PAGE, short=bot.allow_short, real=live.s, real_card=real_position_card(), xl=XL[lang], note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,
