@@ -421,9 +421,9 @@ class Live:
         try:
             entry = float(found.get('entryPrice') or order.get('avgPrice') or 0) or price
             # the stop must trigger well before liquidation (about 100/lev percent away)
-            stop_pct = min(self.s['stop'], 50 / lev)
-            stop = self.floor(entry * (1 - side * stop_pct / 100), tick)  # short: stop above entry
-            tp = self.floor(entry * (1 + side * self.s['tp'] / 100), tick)  # short: target below entry
+            dist = self.bot.stop_distance_fraction(lev)  # same rule as the paper bot; always before liquidation
+            stop = self.floor(entry * (1 - side * dist), tick)  # short: stop above entry
+            tp = self.floor(entry * (1 + side * (self.bot.TP_R * dist + self.bot.FEE_BUFFER_PCT)), tick)  # short: below entry
             self.s['pos'].update(id=found['id'], qty=str(found['positionAmt']).lstrip('-'), entry=entry, stop=stop, tp=tp)
             self.save()
             self.call('POST', '/fapi/v1/positionSlTp', positionId=found['id'], symbol=symbol,
@@ -435,6 +435,42 @@ class Live:
             return self.say(self.s['error'])
         self.s['pos']['ready'], self.checked = True, 0
         self.say(f'{"BUY" if side > 0 else "SHORT"} {self.s["pos"]["qty"]} {symbol} {lev}x @ {entry:g} | stop {stop} | tp {tp}')
+
+    def rules_step(self, p, coin, price):
+        """Paper-bot exits for a bot-opened futures position: breakeven stop after +1R, then RSI/MACD exit once in profit.
+        Returns a close reason or None. Never touches positions opened by hand (p['manual'])."""
+        if p.get('manual') or not price:
+            return None
+        bot, d = self.bot, 1 if p.get('side', 1) > 0 else -1
+        entry = float(p['entry'])
+        risk = entry * bot.stop_distance_fraction(float(p['lev']))
+        best = float(p.get('best') or entry)
+        best = max(best, price) if d > 0 else min(best, price)
+        p['best'] = best
+        if not p.get('be') and d * (best - entry) >= bot.BREAKEVEN_R * risk:
+            new_stop = entry * (1 + d * bot.FEE_BUFFER_PCT * 0.5)
+            p['stop'], p['be'] = new_stop, True  # the software stop in step() now protects it even if the exchange refuses
+            try:
+                _, _, tick, _ = self.futures_market()
+                self.call('POST', '/fapi/v1/positionSlTp', positionId=p['id'], symbol=p['symbol'],
+                          slPrice=self.floor(new_stop, tick), tpPrice=p['tp'], workingType='MARK_PRICE')
+                self.say(f'breakeven: stop moved to {new_stop:.6g} on the exchange')
+            except Exception as e:
+                self.say(f'breakeven: stop moved in the bot only (exchange refused: {str(e)[:80]})')
+            self.save()
+        hist = bot.history.get(coin)
+        if not hist:
+            return None
+        rsi, (macd, sig) = bot.calculate_rsi(hist), bot.calculate_macd(hist)
+        if rsi is None or macd is None or sig is None:
+            return None
+        if d * (price - entry) < entry * bot.FEE_BUFFER_PCT:  # indicator exits only when already in profit
+            return None
+        if (rsi >= bot.RSI_EXIT) if d > 0 else (rsi <= 100 - bot.RSI_EXIT):
+            return 'RSI exit in profit'
+        if (macd < sig and rsi >= bot.RSI_MACD_EXIT_MIN) if d > 0 else (macd > sig and rsi <= 100 - bot.RSI_MACD_EXIT_MIN):
+            return 'MACD exit in profit'
+        return None
 
     def futures_closed(self, why):
         p = self.s['pos']
@@ -616,6 +652,10 @@ class Live:
                             return self.futures_closed('closed on exchange (stop, target or liquidation)')
                         price = self.bot.last_prices.get(coin)
                         short = p.get('side', 1) < 0
+                        if signals_fresh:
+                            why = self.rules_step(p, coin, price)
+                            if why:
+                                return self.close(why)
                         if signals_fresh and price and not p.get('manual') and (price > float(p['stop']) * 1.002 if short else price < float(p['stop']) * 0.998):
                             self.close('price rose through the stop' if short else 'price fell through the stop')
                         return
