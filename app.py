@@ -4,6 +4,7 @@ import requests
 from concurrent.futures import ThreadPoolExecutor
 from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, Response, abort, redirect, render_template_string, request
+import candles as sources
 from trader import PaperTrader
 from exchange import read_account
 
@@ -139,31 +140,22 @@ def telegram(text):
         return False
 
 
-conn = {'tabdeal': (None, '…'), 'binance': (None, '…'),
+conn = {'tabdeal': (None, '…'), 'candles': (None, '…'),
         'exit': (None, '…'),
         'storage': (None, '…' if REDIS_URL else 'Upstash not set')}  # (ok, detail)
-HOSTS = ('https://data-api.binance.vision', 'https://api.binance.com')
-
-
-def fetch_closes(symbol):
-    error = ''
-    for host in HOSTS:
-        try:
-            r = requests.get(host + '/api/v3/klines', timeout=6,
-                             params={'symbol': symbol, 'interval': '1m', 'limit': 120})
-            r.raise_for_status()
-            return [float(row[4]) for row in r.json()], ''
-        except Exception as e:
-            error = str(e)[:90]
-    return [], error
+def fetch_closes(coin):
+    """1m closes for seeding RSI/MACD, from the first candle source that answers (see candles.py)."""
+    closes, _, _, error = sources.fetch(bot.COINS[coin]['symbol'], '1m', 120, min_bars=bot.MIN_REQUIRED_FOR_MACD + 5,
+                                        ref_price=bot.last_prices.get(coin))
+    return closes, error
 
 
 def seed():
-    # Same rules as the engine's Binance seeding, fetched in parallel
+    # Same rules as the engine's seeding, fetched in parallel
     need = bot.MIN_REQUIRED_FOR_MACD + 5
     coins = list(bot.COINS)
     with ThreadPoolExecutor(10) as pool:
-        results = list(pool.map(fetch_closes, [bot.COINS[c]['symbol'] + 'USDT' for c in coins]))
+        results = list(pool.map(fetch_closes, coins))
     good, error = 0, ''
     with bot.lock:
         for coin, (closes, err) in zip(coins, results):
@@ -176,21 +168,15 @@ def seed():
                 bot.last_prices[coin] = closes[-1]
         bot.loop_count = max(bot.loop_count, min(len(h) for h in bot.history.values()))
         bot.save_state()
-    conn['binance'] = (good == len(coins), f'{good}/{len(coins)} {error}')
+    conn['candles'] = (good == len(coins), f'{good}/{len(coins)} · {sources.status()}' + ('' if good == len(coins) else f' · {error}'))
     return good == len(coins)
 
 
 def fetch_exit(coin):
-    for host in HOSTS:
-        try:
-            r = requests.get(host + '/api/v3/klines', timeout=6,
-                             params={'symbol': bot.COINS[coin]['symbol'] + 'USDT', 'interval': '15m', 'limit': 150})
-            r.raise_for_status()
-            rows = [x for x in r.json() if x[6] / 1000 < time.time()]  # closed candles only
-            return coin, ([float(x[4]) for x in rows], rows[-1][6] / 1000)
-        except Exception:
-            pass
-    return coin, None
+    """Closed 15m candles for the trend filter, from the first candle source that answers."""
+    closes, closed_at, _, _ = sources.fetch(bot.COINS[coin]['symbol'], '15m', 150, min_bars=50, closed_only=True,
+                                            ref_price=bot.last_prices.get(coin))
+    return coin, ((closes, closed_at) if closes else None)
 
 
 def refresh_trend_candles():
@@ -198,7 +184,8 @@ def refresh_trend_candles():
         got = {c: v for c, v in pool.map(fetch_exit, bot.COINS) if v}
     with bot.lock:
         bot.trend_candles.update(got)
-    conn['exit'] = (len(got) == len(bot.COINS), f'{len(got)}/{len(bot.COINS)} · {time.strftime("%H:%M:%S")} UTC')
+    conn['exit'] = (len(got) == len(bot.COINS), f'{len(got)}/{len(bot.COINS)} · {sources.current()} · '
+                    + time.strftime('%H:%M:%S') + ' UTC')
 
 
 def tabdeal_error():
@@ -433,12 +420,12 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&
 
 
 TEXT = {
-    'fa': dict(coins='ارزها', coins_help='ارز خاموش، خرید جدید ندارد ولی پوزیشن بازش مثل قبل مدیریت می\u200cشود.', is_on='روشن', is_off='خاموش', sell='فروش', wd_title='برداشت پول', wd_help='پوزیشن جدید باز نمی\u200cشود و پوزیشن\u200cهای باز با همان قوانین قبلی بسته می\u200cشوند. ربات را «توقف» نکنید.', wd_on='فعال کردن حالت برداشت', wd_off='بازگشت به معامله عادی', wd_on_title='حالت برداشت فعال است', wd_done='همه پول نقد است.', paper='حالت کاغذی: هیچ سفارشی به صرافی فرستاده نمی\u200cشود.', connection='اتصال فقط\u200cخواندنی تبدیل', check='بررسی اتصال و موجودی', connected='وصل شد', withdraw_warn='این کلید دسترسی برداشت دارد؛ آن را حذف کنید و کلید بدون برداشت بسازید.', taker='کارمزد تیکر (عدد صرافی)', progress='سنجش استراتژی', closed_count='معاملات بسته\u200cشده', open_net='سود/زیان پوزیشن\u200cهای باز', dry='سفارش\u200cهای آزمایشی (ارسال نشده)', no_orders='هنوز سفارشی ساخته نشده.', gross='سود/زیان قبل از کارمزد', net_after='سود خالص (بعد از کارمزد)', total_net='جمع سود خالص', total_fee='جمع کارمزد', wins='معاملات سودده', risk_title='حساسیت و ریسک', risk_current='فعلی (بدون تغییر)', risk_low='محتاط ۵٪', risk_medium='متعادل ۱۰٪', risk_high='جسور ۲۰٪', risk_help='درصد: حداکثر ضرر از بودجه هر ارز اگر حد ضرر بخورد. سیگنال\u200cها تغییر نمی\u200cکنند، فقط حجم معامله.', fee_rate='کارمزد هر طرف (٪)', max_open='حداکثر پوزیشن هم\u200cزمان', unlimited='بدون محدودیت', tg='ربات تلگرام', tg_token='توکن ربات', tg_chat='شناسه چت', test='تست', delete='حذف', exchange='صرافی', ex_help='معامله کاغذی است؛ کلیدها فقط برای خواندن موجودی استفاده می‌شوند. کلید بدون دسترسی برداشت بسازید.', saved='✅ ذخیره شد', failed='❌ انجام نشد', sent='✅ پیام تست ارسال شد', home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', maker_title='حالت میکر (سفارش لیمیت)', maker_help='خاموش = حالت فعلی (سفارش بازار، کارمزد تیکر). روشن = ورود و حد سود با سفارش لیمیت و کارمزد میکر؛ حد ضرر همیشه تیکر است. سفارشی که قیمت به آن نرسد لغو می\u200cشود.', maker_state='وضعیت', maker_on_s='روشن (میکر)', maker_off_s='خاموش (حالت فعلی)', maker_fee='کارمزد میکر (٪)', maker_enable='روشن کردن حالت میکر', maker_disable='بازگشت به حالت فعلی (تیکر)', maker_save='ذخیره کارمزد', maker_ex='کارمزد میکر (عدد صرافی)', m_entry='ورودهای پرشده / کل', m_exit='خروج\u200cهای پرشده / کل', settings='تنظیمات',
+    'fa': dict(coins='ارزها', coins_help='ارز خاموش، خرید جدید ندارد ولی پوزیشن بازش مثل قبل مدیریت می\u200cشود.', is_on='روشن', is_off='خاموش', sell='فروش', wd_title='برداشت پول', wd_help='پوزیشن جدید باز نمی\u200cشود و پوزیشن\u200cهای باز با همان قوانین قبلی بسته می\u200cشوند. ربات را «توقف» نکنید.', wd_on='فعال کردن حالت برداشت', wd_off='بازگشت به معامله عادی', wd_on_title='حالت برداشت فعال است', wd_done='همه پول نقد است.', paper='حالت کاغذی: هیچ سفارشی به صرافی فرستاده نمی\u200cشود.', connection='اتصال فقط\u200cخواندنی تبدیل', check='بررسی اتصال و موجودی', connected='وصل شد', withdraw_warn='این کلید دسترسی برداشت دارد؛ آن را حذف کنید و کلید بدون برداشت بسازید.', taker='کارمزد تیکر (عدد صرافی)', progress='سنجش استراتژی', closed_count='معاملات بسته\u200cشده', open_net='سود/زیان پوزیشن\u200cهای باز', dry='سفارش\u200cهای آزمایشی (ارسال نشده)', no_orders='هنوز سفارشی ساخته نشده.', gross='سود/زیان قبل از کارمزد', net_after='سود خالص (بعد از کارمزد)', total_net='جمع سود خالص', total_fee='جمع کارمزد', wins='معاملات سودده', risk_title='حساسیت و ریسک', risk_current='فعلی (بدون تغییر)', risk_low='محتاط ۵٪', risk_medium='متعادل ۱۰٪', risk_high='جسور ۲۰٪', risk_help='درصد: حداکثر ضرر از بودجه هر ارز اگر حد ضرر بخورد. سیگنال\u200cها تغییر نمی\u200cکنند، فقط حجم معامله.', fee_rate='کارمزد هر طرف (٪)', max_open='حداکثر پوزیشن هم\u200cزمان', unlimited='بدون محدودیت', tg='ربات تلگرام', tg_token='توکن ربات', tg_chat='شناسه چت', test='تست', delete='حذف', exchange='صرافی', ex_help='معامله کاغذی است؛ کلیدها فقط برای خواندن موجودی استفاده می‌شوند. کلید بدون دسترسی برداشت بسازید.', saved='✅ ذخیره شد', failed='❌ انجام نشد', sent='✅ پیام تست ارسال شد', home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', candles='کندل (منبع خودکار)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', maker_title='حالت میکر (سفارش لیمیت)', maker_help='خاموش = حالت فعلی (سفارش بازار، کارمزد تیکر). روشن = ورود و حد سود با سفارش لیمیت و کارمزد میکر؛ حد ضرر همیشه تیکر است. سفارشی که قیمت به آن نرسد لغو می\u200cشود.', maker_state='وضعیت', maker_on_s='روشن (میکر)', maker_off_s='خاموش (حالت فعلی)', maker_fee='کارمزد میکر (٪)', maker_enable='روشن کردن حالت میکر', maker_disable='بازگشت به حالت فعلی (تیکر)', maker_save='ذخیره کارمزد', maker_ex='کارمزد میکر (عدد صرافی)', m_entry='ورودهای پرشده / کل', m_exit='خروج\u200cهای پرشده / کل', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
                mcols=['ارز', 'قیمت $', 'RSI', 'روند ۱۵د'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
-    'en': dict(coins='Coins', coins_help='A switched-off coin gets no new trades; its open position is still managed.', is_on='On', is_off='Off', sell='Sell', wd_title='Withdraw money', wd_help='No new positions; open ones close by the usual rules. Do not press Stop.', wd_on='Turn on withdraw mode', wd_off='Resume normal trading', wd_on_title='Withdraw mode is on', wd_done='All money is cash.', paper='Paper mode: no order is ever sent to the exchange.', connection='Tabdeal read-only connection', check='Check connection and balance', connected='Connected', withdraw_warn='This key can withdraw; delete it and create one without withdrawal.', taker='Taker commission (exchange value)', progress='Strategy check', closed_count='Closed trades', open_net='Open positions P/L', dry='Dry-run orders (not sent)', no_orders='No orders built yet.', gross='P/L before fees', net_after='Net profit (after fees)', total_net='Total net profit', total_fee='Total fees', wins='Winning trades', risk_title='Sensitivity and risk', risk_current='Current (unchanged)', risk_low='Careful 5%', risk_medium='Balanced 10%', risk_high='Bold 20%', risk_help='Percent: the most a coin budget loses if the stop is hit. Signals stay the same, only trade size changes.', fee_rate='Fee per side (%)', max_open='Max open positions', unlimited='No limit', tg='Telegram bot', tg_token='Bot token', tg_chat='Chat ID', test='Test', delete='Delete', exchange='Exchange', ex_help='This is still paper trading; keys are only used to read the balance. Create a key without withdrawal permission.', saved='✅ Saved', failed='❌ Failed', sent='✅ Test message sent', home='Dashboard', opened='Opened', closed='Closed', entry_price='Entry price', exit_price='Exit price', fee='Fees', why_in='Entry reason', why_out='Exit reason', empty='No closed trades yet.', why_long='15m uptrend, RSI={rsi}, MACD bullish', why_short='15m downtrend, RSI={rsi}, MACD bearish', chart='Candle chart', wallet='Wallet', soon='Will be enabled once a real exchange is connected.', home_s='Home', chart_s='Chart', wallet_s='Wallet', positions_s='Positions', history_s='History', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', maker_title='Maker mode (limit orders)', maker_help='Off = current behaviour (market orders, taker fee). On = entries and take-profit use limit orders at the maker fee; stop-loss is always taker. An order the price never reaches is cancelled.', maker_state='Status', maker_on_s='On (maker)', maker_off_s='Off (current behaviour)', maker_fee='Maker fee (%)', maker_enable='Turn on maker mode', maker_disable='Back to current mode (taker)', maker_save='Save fee', maker_ex='Maker commission (exchange value)', m_entry='Entries filled / total', m_exit='Exits filled / total', settings='Settings',
+    'en': dict(coins='Coins', coins_help='A switched-off coin gets no new trades; its open position is still managed.', is_on='On', is_off='Off', sell='Sell', wd_title='Withdraw money', wd_help='No new positions; open ones close by the usual rules. Do not press Stop.', wd_on='Turn on withdraw mode', wd_off='Resume normal trading', wd_on_title='Withdraw mode is on', wd_done='All money is cash.', paper='Paper mode: no order is ever sent to the exchange.', connection='Tabdeal read-only connection', check='Check connection and balance', connected='Connected', withdraw_warn='This key can withdraw; delete it and create one without withdrawal.', taker='Taker commission (exchange value)', progress='Strategy check', closed_count='Closed trades', open_net='Open positions P/L', dry='Dry-run orders (not sent)', no_orders='No orders built yet.', gross='P/L before fees', net_after='Net profit (after fees)', total_net='Total net profit', total_fee='Total fees', wins='Winning trades', risk_title='Sensitivity and risk', risk_current='Current (unchanged)', risk_low='Careful 5%', risk_medium='Balanced 10%', risk_high='Bold 20%', risk_help='Percent: the most a coin budget loses if the stop is hit. Signals stay the same, only trade size changes.', fee_rate='Fee per side (%)', max_open='Max open positions', unlimited='No limit', tg='Telegram bot', tg_token='Bot token', tg_chat='Chat ID', test='Test', delete='Delete', exchange='Exchange', ex_help='This is still paper trading; keys are only used to read the balance. Create a key without withdrawal permission.', saved='✅ Saved', failed='❌ Failed', sent='✅ Test message sent', home='Dashboard', opened='Opened', closed='Closed', entry_price='Entry price', exit_price='Exit price', fee='Fees', why_in='Entry reason', why_out='Exit reason', empty='No closed trades yet.', why_long='15m uptrend, RSI={rsi}, MACD bullish', why_short='15m downtrend, RSI={rsi}, MACD bearish', chart='Candle chart', wallet='Wallet', soon='Will be enabled once a real exchange is connected.', home_s='Home', chart_s='Chart', wallet_s='Wallet', positions_s='Positions', history_s='History', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', candles='Candles (auto source)', positions='Open positions', market='Market', history='History', maker_title='Maker mode (limit orders)', maker_help='Off = current behaviour (market orders, taker fee). On = entries and take-profit use limit orders at the maker fee; stop-loss is always taker. An order the price never reaches is cancelled.', maker_state='Status', maker_on_s='On (maker)', maker_off_s='Off (current behaviour)', maker_fee='Maker fee (%)', maker_enable='Turn on maker mode', maker_disable='Back to current mode (taker)', maker_save='Save fee', maker_ex='Maker commission (exchange value)', m_entry='Entries filled / total', m_exit='Exits filled / total', settings='Settings',
                total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
@@ -585,20 +572,15 @@ def action():
 
 
 @app.get('/candles')
-def candles():
+def candles_chart():
     coin, interval = request.args.get('coin'), request.args.get('interval')
     if coin not in [i['symbol'] for i in bot.COINS.values()] or interval not in (
             '1m', '5m', '15m', '1h', '4h', '1d', '1w', '1M'):
         abort(400)
-    for host in HOSTS:
-        try:
-            r = requests.get(host + '/api/v3/klines', timeout=6,
-                             params={'symbol': coin + 'USDT', 'interval': interval, 'limit': 60})
-            r.raise_for_status()
-            return [[x[0]] + [float(v) for v in x[1:5]] for x in r.json()]
-        except Exception:
-            pass
-    abort(502)
+    rows, _, _ = sources.fetch_rows(coin, interval, 60)
+    if not rows:
+        abort(502)
+    return [[int(r[0] * 1000), r[1], r[2], r[3], r[4]] for r in rows]
 
 
 @app.get('/health')
