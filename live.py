@@ -83,6 +83,73 @@ class Live:
             total[x['asset']] = (free + float(x['free']), frozen + float(x['freeze']))
         return total
 
+    def sync_open_position(self):
+        """Adopt an open futures position from Tabdeal when the bot is not tracking it (e.g. after restart)."""
+        if not all(self.keys()):
+            return
+        found = coin_found = None
+        for coin, info in self.bot.COINS.items():
+            for symbol in (info['symbol'] + 'USDT', info['symbol'] + '_USDT'):
+                try:
+                    row = self.position(symbol)
+                except Exception:
+                    continue
+                if row and float(row.get('positionAmt') or 0):
+                    found, coin_found = row, coin
+                    break
+            if found:
+                break
+        if not found:
+            return
+        try:
+            amt = float(found.get('positionAmt') or 0)
+        except (TypeError, ValueError):
+            return
+        if not amt:
+            return
+        side = 1 if amt > 0 else -1
+        qty = abs(amt)
+        try:
+            entry = float(found.get('entryPrice') or found.get('avgPrice') or found.get('entry') or 0)
+        except (TypeError, ValueError):
+            entry = 0.0
+        try:
+            lev = int(float(found.get('leverage') or self.s.get('lev') or 1))
+        except (TypeError, ValueError):
+            lev = int(self.s.get('lev') or 1)
+        symbol = found.get('symbol') or (self.bot.COINS[coin_found]['symbol'] + 'USDT')
+        pos = self.s.get('pos')
+        # Opening in progress: do not overwrite
+        if pos and not pos.get('ready'):
+            return
+        # Already tracking same market: refresh qty/entry from exchange
+        if pos and pos.get('ready') and str(pos.get('symbol', '')).replace('_', '') == str(symbol).replace('_', ''):
+            pos.update(qty=str(qty), entry=entry or pos.get('entry'), lev=lev or pos.get('lev'), side=side)
+            if found.get('id') or found.get('positionId'):
+                pos['id'] = found.get('id') or found.get('positionId')
+            return
+        stop_pct = float(self.s.get('stop') or 3)
+        tp_pct = float(self.s.get('tp') or 6)
+        stop = entry * (1 - side * stop_pct / 100) if entry else None
+        tp = entry * (1 + side * tp_pct / 100) if entry else None
+        self.s['pos'] = {
+            'symbol': symbol,
+            'cid': str(found.get('id') or found.get('positionId') or 'ex'),
+            'ready': True,
+            'lev': lev,
+            'side': side,
+            'qty': str(qty),
+            'entry': entry,
+            'stop': stop,
+            'tp': tp,
+            'opened': time.time(),
+            'id': found.get('id') or found.get('positionId'),
+        }
+        self.s['coin'] = coin_found
+        self.s['error'] = ''
+        self.save()
+        self.say(f'Synced open position from exchange: {symbol} {qty:g} @ {entry:g} ({lev}x)')
+
     def refresh(self):
         """Balances for the dashboard, at most once a minute."""
         if time.time() - self.checked < 60 or not all(self.keys()):
@@ -95,6 +162,11 @@ class Live:
                                time=time.strftime('%H:%M:%S') + ' UTC', error='')
         except Exception as e:
             self.wallet['error'] = str(e)[:120]
+        try:
+            # Pull any open futures position the bot is not tracking (lost state / manual open)
+            self.sync_open_position()
+        except Exception as e:
+            self.wallet['error'] = (self.wallet.get('error') or '') + f' sync:{str(e)[:80]}'
         try:
             total, free, pnl = self.futures_balance()
             # If exchange reports 0/missing open PnL but we track a position, compute from mark price
@@ -258,15 +330,47 @@ class Live:
         return next((x for x in rows if x and str(x.get('symbol', '')).replace('_', '') == symbol.replace('_', '')
                      and x.get('status', 'ACTIVE') == 'ACTIVE' and float(x.get('positionAmt') or 0)), None)
 
+    def futures_free(self):
+        """USDT free in the pro leverage wallet; 0 if unreadable."""
+        try:
+            total, free, _pnl = self.futures_balance()
+            free = float(free if free is not None else 0)
+            total = float(total if total is not None else 0)
+            return max(free, 0.0) if free or not total else max(total, 0.0)
+        except Exception:
+            return 0.0
+
+    def margin_budget(self):
+        """Margin to use: configured budget, capped by free futures balance with a small buffer."""
+        budget = float(self.s.get('budget') or 0)
+        free = self.futures_free()
+        usable = free * 0.95 if free > 0 else 0.0
+        if budget > 0 and usable > 0:
+            return min(budget, usable)
+        if budget > 0:
+            return budget
+        return usable
+
     def check_order_size(self):
         symbol, step, _, minimum = self.futures_market()
         price = self.bot.last_prices.get(self.s['coin'])
         if not price:
-            raise RuntimeError('price not loaded yet, try again in a minute')
+            raise RuntimeError('قیمت هنوز نیامده؛ یک دقیقه بعد دوباره روشن کن')
         symbol = self.futures_symbol(symbol)  # fails at switch-on, not at the first signal
-        qty = self.floor(self.s['budget'] * self.s['lev'] / price, step)
-        if not float(qty) or float(qty) * price < minimum:
-            raise RuntimeError(f'exchange minimum: {max(minimum, float(step) * price) / self.s["lev"]:.4g} USDT margin at {self.s["lev"]}x')
+        lev = max(float(self.s.get('lev') or 1), 1.0)
+        margin = self.margin_budget()
+        if margin <= 0:
+            raise RuntimeError('موجودی فیوچرز برای باز کردن پوزیشن کافی نیست')
+        # Slightly reduce size so entry fee does not push used margin over free balance
+        margin = margin * 0.98
+        qty = self.floor(margin * lev / price, step)
+        notional = float(qty) * float(price) if qty else 0.0
+        if not float(qty) or notional < float(minimum or 0):
+            need = max(float(minimum or 0), float(step) * float(price)) / lev
+            raise RuntimeError(f'حداقل صرافی حدود {need:.4g} USDT مارجین با اهرم {lev:g}x')
+        free = self.futures_free()
+        if free > 0 and notional / lev > free:
+            raise RuntimeError(f'موجودی آزاد {free:.3f}$ کمتر از مارجین لازم {notional/lev:.3f}$ است')
         return symbol, qty
 
     def futures_buy(self, side=1):
@@ -280,16 +384,29 @@ class Live:
         cid = f'pt{int(time.time())}'
         self.s.update(last=time.time(), pos={'symbol': symbol, 'cid': cid, 'ready': False, 'lev': lev, 'side': side, 'opened': time.time()})
         self.save()  # recorded before sending, so a crash is noticed
-        order = self.call('POST', '/fapi/v1/order', symbol=symbol, side='BUY' if side > 0 else 'SELL', type='MARKET',
-                          quantity=qty, newClientOrderId=cid)
+        try:
+            order = self.call('POST', '/fapi/v1/order', symbol=symbol, side='BUY' if side > 0 else 'SELL', type='MARKET',
+                              quantity=qty, newClientOrderId=cid)
+        except Exception as e:
+            self.s['pos'] = None
+            self.save()
+            msg = str(e)
+            if '1209' in msg or 'کافی نیست' in msg or 'insufficient' in msg.lower():
+                raise RuntimeError('موجودی فیوچرز کافی نیست؛ بودجه را کمتر کن یا از کیف اصلی به اهرم حرفه‌ای منتقل کن') from e
+            raise
         for _ in range(5):
             found = self.position(symbol)
             if found:
                 break
             time.sleep(1)
         else:
-            self.call('DELETE', '/fapi/v1/position', symbol=symbol)  # close anything we cannot see
-            raise RuntimeError('order sent but no position found; close request sent')
+            try:
+                self.call('DELETE', '/fapi/v1/position', symbol=symbol)
+            except Exception:
+                pass
+            self.s['pos'] = None
+            self.save()
+            raise RuntimeError('سفارش ارسال شد ولی پوزیشن پیدا نشد')
         try:
             entry = float(found.get('entryPrice') or order.get('avgPrice') or 0) or price
             # the stop must trigger well before liquidation (about 100/lev percent away)
@@ -369,17 +486,17 @@ class Live:
 
     def check_tradable(self):
         if self.s['lev'] > 1:
-            size = self.check_order_size()
-            try:
-                free = self.futures_balance()[1]
-            except Exception:
-                return size  # balance unreadable: the exchange still rejects an order it cannot cover
-            if free < self.s['budget']:
-                raise RuntimeError(f'کیف اهرم حرفه‌ای {free:g} تتر دارد؛ از کیف اصلی منتقل کنید یا مبلغ را کم کنید')
-            return size
+            free = self.futures_free()
+            budget = float(self.s.get('budget') or 0)
+            if free > 0 and budget > 0 and free < budget * 0.5:
+                # Soft warning path: size will be capped by free; only hard-fail if free is tiny
+                pass
+            if free > 0 and free < 0.2:
+                raise RuntimeError(f'کیف اهرم حرفه‌ای فقط {free:.3f} تتر دارد؛ حداقل حدود ۰.۲ لازم است')
+            return self.check_order_size()
         need = self.spot_minimum(self.market()[3])
         if self.amount() < need:
-            raise RuntimeError(f'exchange minimum: need about {need:g} USDT')
+            raise RuntimeError(f'حداقل صرافی حدود {need:g} USDT')
 
     def signals(self):
         """(coin, side) with a signal right now, most extreme RSI first. side 1 = long, -1 = short (futures only)."""
