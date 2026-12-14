@@ -146,11 +146,18 @@ class Live:
         self.say(f'closed {p["symbol"]}: {why}')
 
     # ---- futures (leverage > 1) ----
+    def futures_listed(self):
+        """Our coins that have an open pro leverage market."""
+        info = self.call('GET', '/r/fapi/v1/exchangeInfo', False)
+        rows = info.get('symbols', []) if isinstance(info, dict) else info
+        names = {x['symbol'].replace('_', '') for x in rows if x.get('status', 'TRADING') == 'TRADING'}
+        return [c['symbol'] for c in self.bot.COINS.values() if c['symbol'] + 'USDT' in names]
+
     def futures_market(self):
         symbol = self.bot.COINS[self.s['coin']]['symbol'] + 'USDT'
         info = self.call('GET', '/r/fapi/v1/exchangeInfo', False)  # filtering by symbol returns nothing
         rows = info.get('symbols', []) if isinstance(info, dict) else info
-        m = next((x for x in rows if x['symbol'].replace('_', '') == symbol), None)
+        m = next((x for x in rows if x['symbol'].replace('_', '') == symbol and x.get('status', 'TRADING') == 'TRADING'), None)
         if not m:
             raise RuntimeError(f'no futures market for {symbol}')
         f = {x['filterType']: x for x in m.get('filters', [])}
@@ -274,7 +281,7 @@ class Live:
                     self.s['coin'] = before
                 else:
                     self.check_tradable()
-                self.s.update(on=True, error='')
+                self.s.update(on=True, error='', listed=self.futures_listed() if self.s['lev'] > 1 else [])
             except Exception as e:
                 self.s.update(on=False, error=str(e)[:150])
             self.save()
@@ -411,7 +418,12 @@ class Live:
                         failed = e
                         continue
                     self.checked = 0
-                    return self.buy()
+                    try:
+                        return self.buy()
+                    except Exception as e:
+                        if self.s['pos']:  # an order may have been sent: stop here
+                            raise
+                        failed = e  # e.g. this market does not allow the chosen leverage
                 if failed:
                     raise failed
             except Exception as e:
