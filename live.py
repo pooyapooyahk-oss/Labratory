@@ -8,14 +8,18 @@ BASE = 'https://api1.tabdeal.org'
 
 
 class Live:
-    def __init__(self, bot, keys, notify):
-        self.bot, self.keys, self.notify = bot, keys, notify
+    def __init__(self, bot, keys, notify, redis=None):
+        self.bot, self.keys, self.notify, self.redis = bot, keys, notify, redis
         self.lock = threading.RLock()
         self.path = os.path.join(os.path.dirname(bot.STATE_FILE), 'live_state.json')
         self.s = dict(on=False, coin='bitcoin', budget=0.0, stop=3.0, tp=6.0, pos=None, error='', log=[], last=0)
-        if os.path.exists(self.path):  # a damaged file stops startup on purpose
+        # Upstash (if set) survives Render restarts. A failed or damaged read stops startup on purpose.
+        saved = redis('GET', 'papertrader:live') if redis else None
+        if not saved and os.path.exists(self.path):
             with open(self.path) as f:
-                old = json.load(f)
+                saved = f.read()
+        if saved:
+            old = json.loads(saved)
             if 'trades' not in old:
                 old['budget'] = 0.0  # 0 = all free USDT
             self.s.update(old)
@@ -27,6 +31,8 @@ class Live:
         with open(self.path + '.tmp', 'w') as f:
             json.dump(self.s, f)
         os.replace(self.path + '.tmp', self.path)
+        if self.redis:
+            self.redis('SET', 'papertrader:live', json.dumps(self.s))
 
     def say(self, text):
         self.s['log'] = [time.strftime('%m-%d %H:%M ') + text] + self.s['log'][:19]
@@ -59,14 +65,20 @@ class Live:
         step = Decimal(str(step)).normalize()
         return format((Decimal(str(value)) / step).to_integral_value(ROUND_DOWN) * step, 'f')
 
+    def balances(self):
+        total = {}
+        for x in self.call('GET', '/r/api/v1/account')['balances']:
+            free, frozen = total.get(x['asset'], (0.0, 0.0))
+            total[x['asset']] = (free + float(x['free']), frozen + float(x['freeze']))
+        return total
+
     def refresh(self):
         """Balances for the dashboard, at most once a minute."""
         if time.time() - self.checked < 60 or not all(self.keys()):
             return
         self.checked = time.time()
         try:
-            rows = {x['asset']: float(x['free']) + float(x['freeze'])
-                    for x in self.call('GET', '/r/api/v1/account')['balances']}
+            rows = {a: sum(v) for a, v in self.balances().items()}
             base = self.bot.COINS[self.s['coin']]['symbol']
             self.wallet = dict(usdt=rows.get('USDT', 0.0), coin=rows.get(base, 0.0),
                                time=time.strftime('%H:%M:%S') + ' UTC', error='')
@@ -74,8 +86,7 @@ class Live:
             self.wallet['error'] = str(e)[:120]
 
     def free_usdt(self):
-        rows = self.call('GET', '/r/api/v1/account')['balances']
-        return next((float(x['free']) for x in rows if x['asset'] == 'USDT'), 0.0)
+        return self.balances().get('USDT', (0.0, 0.0))[0]
 
     def amount(self):
         free = self.free_usdt()
@@ -171,7 +182,7 @@ class Live:
     def step(self, signals_fresh):
         with self.lock:
             p, coin = self.s['pos'], self.s['coin']
-            if self.s['error'] or not (p or self.s['on']):
+            if (p and self.s['error']) or not (p or self.s['on']):
                 return
             try:
                 if p:
@@ -188,6 +199,10 @@ class Live:
                     if float(bids[0][0]) < float(p['limit']):
                         self.close('price fell through the stop')
                     return
+                if self.s['error']:  # a failed attempt before any order: retry after the wait below
+                    if time.time() - self.s['last'] < 900:
+                        return
+                    self.s['error'] = ''
                 price, hist = self.bot.last_prices.get(coin), self.bot.history[coin]
                 rsi = self.bot.calculate_rsi(hist)
                 macd, signal = self.bot.calculate_macd(hist)
@@ -198,5 +213,5 @@ class Live:
                 if self.s['pos']:
                     self.halt(str(e))
                 else:
-                    self.s['error'] = str(e)[:150]
+                    self.s['error'], self.s['last'] = str(e)[:150], time.time()
                     self.save()

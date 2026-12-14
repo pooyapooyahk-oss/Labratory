@@ -102,11 +102,12 @@ class PaperTrader:
         self.fx_pending = [0.0, 0]  # a suspicious new rate and how many polls in a row it was seen
         self.price_pending = {}  # coin -> polls in a row with a suspicious jump
         self.rejected = 0  # bad ticks ignored since start
+        self.paused = False  # paper trading stopped; prices keep updating for the real bot
         self.load_state()
 
     def save_state(self):
         with self.lock:
-            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived, 'withdraw_mode': self.withdraw_mode, 'disabled': sorted(self.disabled), 'maker_mode': self.maker_mode, 'maker_fee_pct': self.MAKER_FEE_PCT, 'maker_stats': self.maker_stats, 'fx_rate': self.fx_rate}
+            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived, 'withdraw_mode': self.withdraw_mode, 'disabled': sorted(self.disabled), 'maker_mode': self.maker_mode, 'maker_fee_pct': self.MAKER_FEE_PCT, 'maker_stats': self.maker_stats, 'fx_rate': self.fx_rate, 'allow_short': self.allow_short}
             directory = os.path.dirname(os.path.abspath(self.STATE_FILE))
             temp_path = None
             try:
@@ -240,6 +241,7 @@ class PaperTrader:
         self.loop_count = 0
         self.risk_profile = 'current'
         self.max_open = 0  # 0 = no limit
+        self.allow_short = False  # paper short selling, off until switched on
         self.maker_mode = False  # False = the original behaviour: market orders, taker fee
         self.maker_stats = {'entry_filled': 0, 'entry_expired': 0, 'exit_filled': 0, 'exit_expired': 0}
         self.withdraw_mode = False  # True: no new entries or adds, exits still run
@@ -267,6 +269,7 @@ class PaperTrader:
             self.TRADE_FEE_PCT = float(data.get('fee_pct', self.TRADE_FEE_PCT))
             self.max_open = int(data.get('max_open', 0))
             self.maker_mode = bool(data.get('maker_mode', False))
+            self.allow_short = bool(data.get('allow_short', False))
             self.fx_rate = float(data.get('fx_rate') or 0.0) or None
             self.MAKER_FEE_PCT = float(data.get('maker_fee_pct', self.MAKER_FEE_PCT))
             self.maker_stats.update({k: int(v) for k, v in data.get('maker_stats', {}).items() if k in self.maker_stats})
@@ -672,6 +675,8 @@ class PaperTrader:
             signal = 1 if rsi <= 30 and macd > macd_signal else -1 if rsi >= 70 and macd < macd_signal else 0
             if quantity > 0 and signal != self.side[coin]:
                 signal = 0  # never add against an open position
+            if signal < 0 and not self.allow_short:
+                signal = 0
             if signal != self.trend(coin):
                 signal = 0  # only LONG in a 15m uptrend, only SHORT in a 15m downtrend
             if (signal and not self.withdraw_mode and coin not in self.disabled and coin not in self.pending_entry
@@ -813,6 +818,9 @@ class PaperTrader:
                 self.last_prices[coin] = price
                 # A stop loss must work immediately, without waiting for RSI/MACD warm-up.
                 if not math.isfinite(price) or price <= 0:
+                    continue
+                if self.paused:  # record history only
+                    self.history[coin] = (self.history[coin] + [price])[-self.HISTORY_LIMIT:]
                     continue
                 if self.maker_mode:
                     self.process_pending(coin, price)

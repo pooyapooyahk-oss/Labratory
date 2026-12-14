@@ -141,7 +141,7 @@ def telegram(text):
         return False
 
 
-live = Live(bot, lambda: (creds.get('ex_key', ''), creds.get('ex_secret', '')), telegram)
+live = Live(bot, lambda: (creds.get('ex_key', ''), creds.get('ex_secret', '')), telegram, redis if REDIS_URL else None)
 
 
 conn = {'tabdeal': (None, '…'), 'candles': (None, '…'),
@@ -215,7 +215,8 @@ def worker():
             if time.time() - last_exit > 60:
                 last_exit = time.time()
                 refresh_trend_candles()
-            if running.is_set():
+            bot.paused = not running.is_set()
+            if True:
                 if status == 'Fetching candles…':
                     status = 'Fetching live prices (can take 1 min)…'
                 prices, source = bot.get_prices()
@@ -226,9 +227,7 @@ def worker():
                 else:
                     conn['tabdeal'] = (False, f'{source} {tabdeal_error()}')
                 status = f'{source} | {time.strftime("%H:%M:%S")} UTC'
-            else:
-                status = 'Stopped (stop-loss is not checked)'
-            live.step(running.is_set() and bool(conn['tabdeal'][0]))
+            live.step(bool(conn['tabdeal'][0]))
             live.refresh()
             sync()
             with bot.lock:
@@ -308,27 +307,14 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 .risk input:checked+span{background:#f0b90b;color:#111;font-weight:bold}
 </style>
 <header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">آزمایشگاه کریپتو پویا</h3></header>
-<nav id="nav"><a href="#home">🔴 داشبورد واقعی</a><a href="#live">⚙️ کنترل ربات واقعی</a><b>📝 کاغذی:</b><a href="#paper">داشبورد کاغذی</a>{% for k in ['positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
+<nav id="nav"><a href="#home">🔴 داشبورد واقعی</a><b>📝 کاغذی:</b><a href="#paper">داشبورد کاغذی</a>{% for k in ['positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
 <p><small dir="auto">{{status}}</small></p>
 {% if withdraw %}<div class="pos">💸 <b>{{t.wd_on_title}}</b><div class="row"><span>{{t.positions}}</span><b dir="ltr">{{opens|length}}</b></div>
 <div class="row"><span>{{t.cash}}</span><b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
 {% if not opens %}<p class="g">✅ {{t.wd_done}}</p>{% endif %}</div>{% endif %}
 <div style="background:#162231;border-radius:8px;padding:8px;font-size:13px">{% for name,c in conn.items() %}
 <div>{{'🟡' if c[0] is none else '🟢' if c[0] else '🔴'}} {{t[name]}}: <span dir="ltr">{{c[1]}}</span></div>{% endfor %}</div>
-<section id="live"><h3>🔴 معامله واقعی (پول واقعی)</h3>
-<div class="pos">وضعیت: <b>{{'روشن' if real.on else 'خاموش'}}</b>{% if real.error %}<p class="r" dir="auto">{{real.error}}</p>{% endif %}
-{% if real.pos %}<p dir="ltr">{{real.pos.symbol}} qty {{real.pos.qty}} · entry {{real.pos.entry}} · stop {{real.pos.stop}} · tp {{real.pos.tp}}</p>{% endif %}</div>
-<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
-<p>ارز <select name="coin">{% for c,i in all_coins.items() %}<option value="{{c}}" {{'selected' if c==real.coin}}>{{i.symbol}}</option>{% endfor %}</select></p>
-<p>مبلغ هر خرید (USDT) — صفر یعنی کل موجودی تتر <input type="number" step="any" name="budget" value="{{real.budget}}"></p>
-<p>حد ضرر ٪ <input type="number" step="any" name="stop" value="{{real.stop}}"></p>
-<p>حد سود ٪ <input type="number" step="any" name="tp" value="{{real.tp}}"></p>
-<button name="do" value="live_save">ذخیره</button></form>
-<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
-<button name="do" value="live_on" onclick="return confirm('با پول واقعی روشن شود؟')">روشن کردن</button>
-<button name="do" value="live_stop" style="background:#be123c">توقف اضطراری و فروش</button>
-<button name="do" value="live_forget" onclick="return confirm('حساب تبدیل را دستی بررسی کرده‌اید؟')">پاک کردن خطا</button></form>
-{% for line in real.log %}<div class="pos" dir="ltr"><small>{{line}}</small></div>{% endfor %}</section>
+
 <section id="home"><h3>🔴 حساب واقعی</h3>
 {% set w = wallet %}{% set p = real.pos if real.pos and real.pos.ready else none %}
 {% set px = prices.get(real.coin) %}{% set held = (w.coin * px) if px else 0 %}
@@ -337,59 +323,11 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <div class="card c3">🪙 ارز انتخابی<b dir="ltr">${{'%.2f'|format(held)}}</b></div>
 <div class="card c4">📊 سود/زیان بسته‌شده (بدون کارمزد)<b dir="ltr">{{'%+.2f'|format(real.trades|selectattr('pnl')|sum(attribute='pnl'))}}</b></div></div>
 <p dir="auto">ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> · موجودی: {{w.time or 'هنوز خوانده نشده'}} <span class="r">{{w.error}} {{real.error}}</span></p>
-<h3>پوزیشن باز</h3>{% if p %}<div class="pos" dir="ltr">{{p.symbol}} · qty {{p.qty}} · entry {{p.entry}} · stop {{p.stop}} · tp {{p.tp}}{% if px %} · now {{'%.6g'|format(px)}} ({{'%+.2f'|format((px/p.entry-1)*100)}}%){% endif %}</div>{% else %}<div class="pos">ندارد</div>{% endif %}
-<h3>تاریخچه واقعی</h3>{% for x in real.trades %}<div class="pos" dir="ltr">{{x.time}} {{x.symbol}} · {{'%.6g'|format(x.entry)}} → {{'%.6g'|format(x.exit) if x.exit else '?'}} · <b>{{'%+.2f $'|format(x.pnl) if x.pnl is not none else '?'}}</b> · {{x.why}}</div>{% else %}<div class="pos">هنوز معامله‌ای نیست</div>{% endfor %}
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
 {% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
 <section id="paper"><h3>📝 معامله کاغذی</h3>
-<div class="cards">
-<div class="card c1">💰 {{t.total}}<b dir="ltr">${{'{:,.2f}'.format(total)}}</b></div>
-<div class="card c2">💵 {{t.cash}}<b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
-<div class="card c3">🪙 {{t.crypto}}<b dir="ltr">${{'{:,.2f}'.format(total-cash)}}</b></div>
-<div class="card {{'c4' if pnl>=0 else 'c5'}}">{{'📈' if pnl>=0 else '📉'}} {{t.pnl}}<b dir="ltr">{{'{:+,.2f}'.format(pnl)}}</b></div></div>
-<h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
-{% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
-<section id="positions"><h3>{{t.positions}}</h3>
-{% for p in opens %}<div class="pos"><div><b>{{p.coin}}</b> <b class="{{'g' if p.side=='LONG' else 'r'}}">{{p.side}}</b> · {{'%.3g'|format(p.lev)}}x</div>
-{% for label,val,cls in [(t.margin,'$%.2f'|format(p.margin),''),(t.value,'$%.2f'|format(p.value),''),(t.net,'%+.2f $'|format(p.net),'g' if p.net>=0 else 'r'),(t.sl,'%+.2f $'|format(p.sl_usd),'g' if p.sl_usd>=0 else 'r'),(t.tp,'%+.2f $'|format(p.tp_usd),'g')] %}
-<div class="row"><span>{{label}}</span><b class="{{cls}}" dir="ltr">{{val}}</b></div>{% endfor %}</div>{% endfor %}
-</section>
-<section id="history"><h3>{{t.history}}</h3>
-{% if sums.count %}<div class="pos"><div class="row"><span>{{t.total_net}}</span><b dir="ltr" class="{{'g' if sums.net>=0 else 'r'}}">{{'%+.2f $'|format(sums.net)}}</b></div>
-<div class="row"><span>{{t.total_fee}}</span><b dir="ltr">${{'%.2f'|format(sums.fee)}}</b></div>
-<div class="row"><span>{{t.wins}}</span><b dir="ltr">{{sums.wins}} / {{sums.count}}</b></div></div>{% endif %}
-{% for x in trades %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if x.net>=0 else '#ef4444'}}">
-<div class="row"><span><b>{{x.coin}}</b> <b class="{{'g' if x.side=='LONG' else 'r'}}">{{x.side}}</b></span><b dir="ltr" class="{{'g' if x.net>=0 else 'r'}}">{{'%+.2f $'|format(x.net)}} ({{'%+.1f'|format(x.pct)}}%)</b></div>
-{% for label,val in x.rows %}<div class="row"><span>{{label}}</span><b dir="auto">{{val}}</b></div>{% endfor %}</div>
-{% else %}<div class="pos">{{t.empty}}</div>{% endfor %}
-</section>
-<section id="chart"><h3>{{t.chart}}</h3>
-<select id="coin">{% for m in market %}<option>{{m[0]}}</option>{% endfor %}</select>
-<div id="tf">{% for i in ['1m','5m','15m','1h','4h','1d','1w','1M'] %}<button data-i="{{i}}">{{i}}</button>{% endfor %}</div>
-<canvas id="cv" style="width:100%;height:340px;direction:ltr"></canvas><p id="info" dir="ltr"></p></section>
-<section id="wallet"><h3>{{t.wallet}}</h3>
-<div class="pos">📝 {{t.paper}}</div>
-<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><b>{{t.connection}}</b><br>
-<button name="do" value="ex_check">{{t.check}}</button>
-{% if account.error %}<p class="r" dir="auto">🔴 {{account.error}} · {{account.time}}</p>{% endif %}
-{% if account.data %}<p class="g">🟢 {{t.connected}} · {{account.time}}</p>
-{% if account.data.canWithdraw %}<p class="r">⚠️ {{t.withdraw_warn}}</p>{% endif %}
-<div class="row"><span>{{t.maker_ex}}</span><b dir="ltr">{{account.data.makerCommission}}</b></div>
-<div class="row"><span>{{t.taker}}</span><b dir="ltr">{{account.data.takerCommission}}</b></div>
-{% for x in account.data.balances if x.free|float > 0 or x.freeze|float > 0 %}<div class="row"><span>{{x.asset}}</span><b dir="ltr">{{'%g'|format(x.free|float)}} (+{{'%g'|format(x.freeze|float)}})</b></div>{% endfor %}{% endif %}</form>
-<div class="pos"><b>{{t.progress}}</b><div class="row"><span>{{t.closed_count}}</span><b dir="ltr">{{sums.count}} / 100</b></div>
-<div class="row"><span>{{t.total_net}}</span><b dir="ltr">{{'%+.2f $'|format(sums.net)}}</b></div>
-<div class="row"><span>{{t.open_net}}</span><b dir="ltr">{{'%+.2f $'|format(opens|sum(attribute='net'))}}</b></div></div>
-{% if maker %}<div class="pos"><b>🧲 {{t.maker_title}}</b>
-<div class="row"><span>{{t.m_entry}}</span><b dir="ltr">{{mstats.entry_filled}} / {{mstats.entry_filled + mstats.entry_expired}}</b></div>
-<div class="row"><span>{{t.m_exit}}</span><b dir="ltr">{{mstats.exit_filled}} / {{mstats.exit_filled + mstats.exit_expired}}</b></div>
-{% for p in pend %}<div dir="ltr"><small>⏳ {{p.kind}} {{p.side}} {{p.symbol}} · limit {{'%.6g'|format(p.limit)}}</small></div>{% endfor %}</div>{% endif %}
-<h3>{{t.dry}}</h3>
-{% for o in orders %}<div class="pos" dir="ltr"><b>{{o.action}} {{o.params.side}} {{o.params.symbol}}</b> · {{o.when}}<br>
-<small>qty {{o.params.quantity}} · borrow {{o.params.borrow_quantity}} · price {{'%.6g'|format(o.price)}}{% if o.stop %} · stop {{'%.6g'|format(o.stop)}} · tp {{'%.6g'|format(o.tp)}}{% endif %}</small></div>
-{% else %}<div class="pos">{{t.no_orders}}</div>{% endfor %}</section>
-<section id="settings"><h3>{{t.settings}}</h3>
-{% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}
+{% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}<details><summary class="b">⚙️ تنظیمات کاغذی</summary><form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><b>📉 فروش تعهدی کاغذی: {{'روشن' if short else 'خاموش'}}</b><br>
+<button name="do" value="{{'short_off' if short else 'short_on'}}">{{'خاموش کردن' if short else 'روشن کردن'}}</button></form>
 <form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><b>💸 {{t.wd_title}}</b><br>
 <small>{{t.wd_help}}</small><br>
 <button name="do" value="{{'withdraw_off' if withdraw else 'withdraw_on'}}">{{t.wd_off if withdraw else t.wd_on}}</button></form>
@@ -415,7 +353,72 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <p>{{t.maker_fee}} <input name="maker_fee" type="number" step="0.001" min="0" max="1" value="{{'%g'|format(maker_fee)}}" required></p>
 <button name="do" value="{{'maker_off' if maker else 'maker_on'}}" style="background:{{'#475569' if maker else '#047857'}}">{{t.maker_disable if maker else t.maker_enable}}</button>
 <button name="do" value="maker_save">{{t.maker_save}}</button></form>
-<form class="pos" method="post" action="/action" autocomplete="off"><input type="hidden" name="csrf" value="{{csrf}}"><b>✈️ {{t.tg}}</b>
+</details>
+
+<div class="cards">
+<div class="card c1">💰 {{t.total}}<b dir="ltr">${{'{:,.2f}'.format(total)}}</b></div>
+<div class="card c2">💵 {{t.cash}}<b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
+<div class="card c3">🪙 {{t.crypto}}<b dir="ltr">${{'{:,.2f}'.format(total-cash)}}</b></div>
+<div class="card {{'c4' if pnl>=0 else 'c5'}}">{{'📈' if pnl>=0 else '📉'}} {{t.pnl}}<b dir="ltr">{{'{:+,.2f}'.format(pnl)}}</b></div></div>
+<h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
+{% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div><div class="pos">📝 {{t.paper}}</div>
+<h3>{{t.positions}}</h3>
+{% for p in opens %}<div class="pos"><div><b>{{p.coin}}</b> <b class="{{'g' if p.side=='LONG' else 'r'}}">{{p.side}}</b> · {{'%.3g'|format(p.lev)}}x</div>
+{% for label,val,cls in [(t.margin,'$%.2f'|format(p.margin),''),(t.value,'$%.2f'|format(p.value),''),(t.net,'%+.2f $'|format(p.net),'g' if p.net>=0 else 'r'),(t.sl,'%+.2f $'|format(p.sl_usd),'g' if p.sl_usd>=0 else 'r'),(t.tp,'%+.2f $'|format(p.tp_usd),'g')] %}
+<div class="row"><span>{{label}}</span><b class="{{cls}}" dir="ltr">{{val}}</b></div>{% endfor %}</div>{% endfor %}
+<h3>{{t.history}}</h3>
+{% if sums.count %}<div class="pos"><div class="row"><span>{{t.total_net}}</span><b dir="ltr" class="{{'g' if sums.net>=0 else 'r'}}">{{'%+.2f $'|format(sums.net)}}</b></div>
+<div class="row"><span>{{t.total_fee}}</span><b dir="ltr">${{'%.2f'|format(sums.fee)}}</b></div>
+<div class="row"><span>{{t.wins}}</span><b dir="ltr">{{sums.wins}} / {{sums.count}}</b></div></div>{% endif %}
+{% for x in trades %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if x.net>=0 else '#ef4444'}}">
+<div class="row"><span><b>{{x.coin}}</b> <b class="{{'g' if x.side=='LONG' else 'r'}}">{{x.side}}</b></span><b dir="ltr" class="{{'g' if x.net>=0 else 'r'}}">{{'%+.2f $'|format(x.net)}} ({{'%+.1f'|format(x.pct)}}%)</b></div>
+{% for label,val in x.rows %}<div class="row"><span>{{label}}</span><b dir="auto">{{val}}</b></div>{% endfor %}</div>
+{% else %}<div class="pos">{{t.empty}}</div>{% endfor %}
+<div class="pos"><b>{{t.progress}}</b><div class="row"><span>{{t.closed_count}}</span><b dir="ltr">{{sums.count}} / 100</b></div>
+<div class="row"><span>{{t.total_net}}</span><b dir="ltr">{{'%+.2f $'|format(sums.net)}}</b></div>
+<div class="row"><span>{{t.open_net}}</span><b dir="ltr">{{'%+.2f $'|format(opens|sum(attribute='net'))}}</b></div></div>
+<h3>{{t.dry}}</h3>
+{% for o in orders %}<div class="pos" dir="ltr"><b>{{o.action}} {{o.params.side}} {{o.params.symbol}}</b> · {{o.when}}<br>
+<small>qty {{o.params.quantity}} · borrow {{o.params.borrow_quantity}} · price {{'%.6g'|format(o.price)}}{% if o.stop %} · stop {{'%.6g'|format(o.stop)}} · tp {{'%.6g'|format(o.tp)}}{% endif %}</small></div>
+{% else %}<div class="pos">{{t.no_orders}}</div>{% endfor %}</section>
+<section id="positions">{% set p = real.pos if real.pos and real.pos.ready else none %}{% set px = prices.get(real.coin) %}<h3>پوزیشن باز</h3>{% if p %}<div class="pos" dir="ltr">{{p.symbol}} · qty {{p.qty}} · entry {{p.entry}} · stop {{p.stop}} · tp {{p.tp}}{% if px %} · now {{'%.6g'|format(px)}} ({{'%+.2f'|format((px/p.entry-1)*100)}}%){% endif %}</div>{% else %}<div class="pos">ندارد</div>{% endif %}
+</section>
+<section id="history"><h3>تاریخچه واقعی</h3>{% for x in real.trades %}<div class="pos" dir="ltr">{{x.time}} {{x.symbol}} · {{'%.6g'|format(x.entry)}} → {{'%.6g'|format(x.exit) if x.exit else '?'}} · <b>{{'%+.2f $'|format(x.pnl) if x.pnl is not none else '?'}}</b> · {{x.why}}</div>{% else %}<div class="pos">هنوز معامله‌ای نیست</div>{% endfor %}
+</section>
+<section id="chart"><h3>{{t.chart}}</h3>
+<select id="coin">{% for m in market %}<option>{{m[0]}}</option>{% endfor %}</select>
+<div id="tf">{% for i in ['1m','5m','15m','1h','4h','1d','1w','1M'] %}<button data-i="{{i}}">{{i}}</button>{% endfor %}</div>
+<canvas id="cv" style="width:100%;height:340px;direction:ltr"></canvas><p id="info" dir="ltr"></p></section>
+<section id="wallet"><h3>{{t.wallet}}</h3>
+<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><b>{{t.connection}}</b><br>
+<button name="do" value="ex_check">{{t.check}}</button>
+{% if account.error %}<p class="r" dir="auto">🔴 {{account.error}} · {{account.time}}</p>{% endif %}
+{% if account.data %}<p class="g">🟢 {{t.connected}} · {{account.time}}</p>
+{% if account.data.canWithdraw %}<p class="r">⚠️ {{t.withdraw_warn}}</p>{% endif %}
+<div class="row"><span>{{t.maker_ex}}</span><b dir="ltr">{{account.data.makerCommission}}</b></div>
+<div class="row"><span>{{t.taker}}</span><b dir="ltr">{{account.data.takerCommission}}</b></div>
+{% for x in account.data.balances if x.free|float > 0 or x.freeze|float > 0 %}<div class="row"><span>{{x.asset}}</span><b dir="ltr">{{'%g'|format(x.free|float)}} (+{{'%g'|format(x.freeze|float)}})</b></div>{% endfor %}{% endif %}</form>
+{% if maker %}<div class="pos"><b>🧲 {{t.maker_title}}</b>
+<div class="row"><span>{{t.m_entry}}</span><b dir="ltr">{{mstats.entry_filled}} / {{mstats.entry_filled + mstats.entry_expired}}</b></div>
+<div class="row"><span>{{t.m_exit}}</span><b dir="ltr">{{mstats.exit_filled}} / {{mstats.exit_filled + mstats.exit_expired}}</b></div>
+{% for p in pend %}<div dir="ltr"><small>⏳ {{p.kind}} {{p.side}} {{p.symbol}} · limit {{'%.6g'|format(p.limit)}}</small></div>{% endfor %}</div>{% endif %}
+</section>
+<section id="settings"><h3>{{t.settings}}</h3>
+{% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}
+<h3>🔴 ربات واقعی (پول واقعی)</h3>
+<div class="pos">وضعیت: <b>{{'روشن' if real.on else 'خاموش'}}</b>{% if real.error %}<p class="r" dir="auto">{{real.error}}</p>{% endif %}
+{% if real.pos %}<p dir="ltr">{{real.pos.symbol}} qty {{real.pos.qty}} · entry {{real.pos.entry}} · stop {{real.pos.stop}} · tp {{real.pos.tp}}</p>{% endif %}</div>
+<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
+<p>ارز <select name="coin">{% for c,i in all_coins.items() %}<option value="{{c}}" {{'selected' if c==real.coin}}>{{i.symbol}}</option>{% endfor %}</select></p>
+<p>مبلغ هر خرید (USDT) — صفر یعنی کل موجودی تتر <input type="number" step="any" name="budget" value="{{real.budget}}"></p>
+<p>حد ضرر ٪ <input type="number" step="any" name="stop" value="{{real.stop}}"></p>
+<p>حد سود ٪ <input type="number" step="any" name="tp" value="{{real.tp}}"></p>
+<p>🔒 اهرم و فروش تعهدی با پول واقعی: <b>غیرفعال</b></p><button name="do" value="live_save">ذخیره</button></form>
+<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
+<button name="do" value="live_on" onclick="return confirm('با پول واقعی روشن شود؟')">روشن کردن</button>
+<button name="do" value="live_stop" style="background:#be123c">توقف اضطراری و فروش</button>
+<button name="do" value="live_forget" onclick="return confirm('حساب تبدیل را دستی بررسی کرده‌اید؟')">پاک کردن خطا</button></form>
+{% for line in real.log %}<div class="pos" dir="ltr"><small>{{line}}</small></div>{% endfor %}<form class="pos" method="post" action="/action" autocomplete="off"><input type="hidden" name="csrf" value="{{csrf}}"><b>✈️ {{t.tg}}</b>
 <input class="f" type="password" name="tg_token" autocomplete="new-password" placeholder="{{t.tg_token}} {{masked.tg_token}}">
 <input class="f" name="tg_chat" dir="ltr" placeholder="{{t.tg_chat}} {{masked.tg_chat}}">
 <button name="do" value="telegram">{{t.save}}</button><button name="do" value="tg_test">{{t.test}}</button><button name="do" value="tg_clear">{{t.delete}}</button></form>
@@ -425,6 +428,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <small>{{t.ex_help}}</small><br>
 <button name="do" value="exchange">{{t.save}}</button><button name="do" value="ex_clear">{{t.delete}}</button></form>
 <p>{{t.language}}: <a class="b" href="/lang/fa">فارسی</a><a class="b" href="/lang/en">English</a></p></section>
+
 <div id="bar"><a href="#positions" class=""><i><svg viewBox="0 0 24 24"><path d="M4 19h16M6 16V9m6 7V5m6 11v-5"/></svg></i>{{t.positions_s}}</a><a href="#chart" class=""><i><svg viewBox="0 0 24 24"><path d="M7 3v4m0 8v4M5 7h4v8H5zM17 5v3m0 9v3M15 8h4v9h-4z"/></svg></i>{{t.chart_s}}</a><a href="#home" class="mid"><i><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg></i>{{t.home_s}}</a><a href="#history" class=""><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>{{t.history_s}}</a><a href="#wallet" class=""><i><svg viewBox="0 0 24 24"><path d="M4 6h15v13H4zM4 9h15M15 14h4"/></svg></i>{{t.wallet_s}}</a></div>
 <script>const nav=document.getElementById('nav');
 function show(){let k=location.hash.slice(1);if(!document.querySelector('section[id="'+k+'"]'))k='home';
@@ -450,11 +454,11 @@ document.querySelectorAll('#tf button').forEach(b=>b.onclick=()=>{tf=b.dataset.i
 document.getElementById('menu').onclick=e=>{e.stopPropagation();nav.classList.toggle('on')};
 document.onclick=e=>{if(!nav.contains(e.target))nav.classList.remove('on')};
 onhashchange=show;show();
-setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&location.hash!=='#chart'&&location.hash!=='#live')location.reload();if(location.hash==='#chart')load()},10000)</script></html>'''
+setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&location.hash!=='#chart'&&!document.querySelector('details[open]'))location.reload();if(location.hash==='#chart')load()},10000)</script></html>'''
 
 
 TEXT = {
-    'fa': dict(coins='ارزها', coins_help='ارز خاموش، خرید جدید ندارد ولی پوزیشن بازش مثل قبل مدیریت می\u200cشود.', is_on='روشن', is_off='خاموش', sell='فروش', wd_title='برداشت پول', wd_help='پوزیشن جدید باز نمی\u200cشود و پوزیشن\u200cهای باز با همان قوانین قبلی بسته می\u200cشوند. ربات را «توقف» نکنید.', wd_on='فعال کردن حالت برداشت', wd_off='بازگشت به معامله عادی', wd_on_title='حالت برداشت فعال است', wd_done='همه پول نقد است.', paper='حالت کاغذی: هیچ سفارشی به صرافی فرستاده نمی\u200cشود.', connection='اتصال فقط\u200cخواندنی تبدیل', check='بررسی اتصال و موجودی', connected='وصل شد', withdraw_warn='این کلید دسترسی برداشت دارد؛ آن را حذف کنید و کلید بدون برداشت بسازید.', taker='کارمزد تیکر (عدد صرافی)', progress='سنجش استراتژی', closed_count='معاملات بسته\u200cشده', open_net='سود/زیان پوزیشن\u200cهای باز', dry='سفارش\u200cهای آزمایشی (ارسال نشده)', no_orders='هنوز سفارشی ساخته نشده.', gross='سود/زیان قبل از کارمزد', net_after='سود خالص (بعد از کارمزد)', total_net='جمع سود خالص', total_fee='جمع کارمزد', wins='معاملات سودده', risk_title='حساسیت و ریسک', risk_current='فعلی (بدون تغییر)', risk_low='محتاط ۵٪', risk_medium='متعادل ۱۰٪', risk_high='جسور ۲۰٪', risk_help='درصد: حداکثر ضرر از بودجه هر ارز اگر حد ضرر بخورد. سیگنال\u200cها تغییر نمی\u200cکنند، فقط حجم معامله.', fee_rate='کارمزد هر طرف (٪)', max_open='حداکثر پوزیشن هم\u200cزمان', unlimited='بدون محدودیت', tg='ربات تلگرام', tg_token='توکن ربات', tg_chat='شناسه چت', test='تست', delete='حذف', exchange='صرافی', ex_help='معامله کاغذی است؛ کلیدها فقط برای خواندن موجودی استفاده می‌شوند. کلید بدون دسترسی برداشت بسازید.', saved='✅ ذخیره شد', failed='❌ انجام نشد', sent='✅ پیام تست ارسال شد', home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن کاغذی', history_s='تاریخچه کاغذی', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', candles='کندل (منبع خودکار)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', maker_title='حالت میکر (سفارش لیمیت)', maker_help='خاموش = حالت فعلی (سفارش بازار، کارمزد تیکر). روشن = ورود و حد سود با سفارش لیمیت و کارمزد میکر؛ حد ضرر همیشه تیکر است. سفارشی که قیمت به آن نرسد لغو می\u200cشود.', maker_state='وضعیت', maker_on_s='روشن (میکر)', maker_off_s='خاموش (حالت فعلی)', maker_fee='کارمزد میکر (٪)', maker_enable='روشن کردن حالت میکر', maker_disable='بازگشت به حالت فعلی (تیکر)', maker_save='ذخیره کارمزد', maker_ex='کارمزد میکر (عدد صرافی)', m_entry='ورودهای پرشده / کل', m_exit='خروج\u200cهای پرشده / کل', settings='تنظیمات',
+    'fa': dict(coins='ارزها', coins_help='ارز خاموش، خرید جدید ندارد ولی پوزیشن بازش مثل قبل مدیریت می\u200cشود.', is_on='روشن', is_off='خاموش', sell='فروش', wd_title='برداشت پول', wd_help='پوزیشن جدید باز نمی\u200cشود و پوزیشن\u200cهای باز با همان قوانین قبلی بسته می\u200cشوند. ربات را «توقف» نکنید.', wd_on='فعال کردن حالت برداشت', wd_off='بازگشت به معامله عادی', wd_on_title='حالت برداشت فعال است', wd_done='همه پول نقد است.', paper='حالت کاغذی: هیچ سفارشی به صرافی فرستاده نمی\u200cشود.', connection='اتصال تبدیل', check='بررسی اتصال و موجودی', connected='وصل شد', withdraw_warn='این کلید دسترسی برداشت دارد؛ آن را حذف کنید و کلید بدون برداشت بسازید.', taker='کارمزد تیکر (عدد صرافی)', progress='سنجش استراتژی', closed_count='معاملات بسته\u200cشده', open_net='سود/زیان پوزیشن\u200cهای باز', dry='سفارش\u200cهای آزمایشی (ارسال نشده)', no_orders='هنوز سفارشی ساخته نشده.', gross='سود/زیان قبل از کارمزد', net_after='سود خالص (بعد از کارمزد)', total_net='جمع سود خالص', total_fee='جمع کارمزد', wins='معاملات سودده', risk_title='حساسیت و ریسک', risk_current='فعلی (بدون تغییر)', risk_low='محتاط ۵٪', risk_medium='متعادل ۱۰٪', risk_high='جسور ۲۰٪', risk_help='درصد: حداکثر ضرر از بودجه هر ارز اگر حد ضرر بخورد. سیگنال\u200cها تغییر نمی\u200cکنند، فقط حجم معامله.', fee_rate='کارمزد هر طرف (٪)', max_open='حداکثر پوزیشن هم\u200cزمان', unlimited='بدون محدودیت', tg='ربات تلگرام', tg_token='توکن ربات', tg_chat='شناسه چت', test='تست', delete='حذف', exchange='صرافی', ex_help='معامله کاغذی است؛ کلیدها فقط برای خواندن موجودی استفاده می‌شوند. کلید بدون دسترسی برداشت بسازید.', saved='✅ ذخیره شد', failed='❌ انجام نشد', sent='✅ پیام تست ارسال شد', home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', candles='کندل (منبع خودکار)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', maker_title='حالت میکر (سفارش لیمیت)', maker_help='خاموش = حالت فعلی (سفارش بازار، کارمزد تیکر). روشن = ورود و حد سود با سفارش لیمیت و کارمزد میکر؛ حد ضرر همیشه تیکر است. سفارشی که قیمت به آن نرسد لغو می\u200cشود.', maker_state='وضعیت', maker_on_s='روشن (میکر)', maker_off_s='خاموش (حالت فعلی)', maker_fee='کارمزد میکر (٪)', maker_enable='روشن کردن حالت میکر', maker_disable='بازگشت به حالت فعلی (تیکر)', maker_save='ذخیره کارمزد', maker_ex='کارمزد میکر (عدد صرافی)', m_entry='ورودهای پرشده / کل', m_exit='خروج\u200cهای پرشده / کل', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
@@ -531,7 +535,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
-            PAGE, real=live.s, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
+            PAGE, short=bot.allow_short, real=live.s, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,
@@ -558,7 +562,7 @@ def action():
         try:
             if do == 'live_save':
                 live.configure(*(request.form[k] for k in ('coin', 'budget', 'stop', 'tp')))
-            elif do == 'live_on' and not REDIS_URL:  # VPS only: state must stay on disk
+            elif do == 'live_on':
                 live.enable()
             elif do == 'live_stop':
                 live.emergency()
@@ -566,7 +570,7 @@ def action():
                 live.forget()
         except (KeyError, ValueError):
             abort(400)
-        return redirect('/#live')
+        return redirect('/#settings')
     if do == 'start':
         running.set()
     elif do == 'stop':
@@ -594,14 +598,14 @@ def action():
                 save_secrets()
         except (KeyError, ValueError, OSError, requests.RequestException):
             msg = 'failed'
-        return redirect(f'/?msg={msg}#settings')
+        return redirect(f'/?msg={msg}#' + ('paper' if do == 'options' else 'settings'))
     elif do in ('maker_on', 'maker_off', 'maker_save'):
         msg = 'saved'
         try:
             bot.set_maker(bot.maker_mode if do == 'maker_save' else do == 'maker_on', request.form['maker_fee'])
         except (KeyError, ValueError):
             msg = 'failed'
-        return redirect(f'/?msg={msg}#settings')
+        return redirect(f'/?msg={msg}#paper')
     elif do in ('withdraw_on', 'withdraw_off'):
         bot.set_withdraw_mode(do == 'withdraw_on')
     elif do and do.startswith(('toggle:', 'sell:')):
@@ -610,12 +614,16 @@ def action():
             bot.toggle_coin(coin) if name == 'toggle' else bot.sell_coin(coin)
         except ValueError:
             abort(400)
+    elif do in ('short_on', 'short_off'):
+        with bot.lock:
+            bot.allow_short = do == 'short_on'
+            bot.save_state()
     elif do == 'ex_check':
         key, secret = creds.get('ex_key'), creds.get('ex_secret')
         data, error = read_account(key, secret) if key and secret else (None, 'API Key / Secret?')
         account.update(data=data, error=error, time=datetime.now(TEHRAN).strftime('%H:%M:%S'))
         return redirect('/#wallet')
-    return redirect('/#settings')
+    return redirect('/#paper')
 
 
 @app.get('/candles')
