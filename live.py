@@ -118,6 +118,9 @@ class Live:
                     if rows:
                         raise RuntimeError(f'{path}: unknown fields {list(row)[:6]}')
                     total = free = 0.0  # empty wallet
+                # Tabdeal reports 0 available on an idle wallet; with no position, all of it is free
+                if not free and not self.s['pos']:
+                    free = total
                 return (free if total is None else total, total if free is None else free,
                         pick('crossUnPnl', 'unrealizedProfit', 'totalUnrealizedProfit') or 0.0)
             except Exception as e:

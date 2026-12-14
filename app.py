@@ -406,7 +406,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 </section>
 <section id="settings"><h3>{{t.settings}}</h3>
 {% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}
-<h3>🔴 ربات واقعی (پول واقعی) <small>نسخه ۸</small></h3>
+<h3>🔴 ربات واقعی (پول واقعی) <small>نسخه ۹</small></h3>
 <div class="pos">وضعیت: <b>{{'روشن' if real.on else 'خاموش'}}</b>{% if real.error %}<p class="r" dir="auto">{{real.error}}</p>{% endif %}{% if note %}<p class="r" dir="auto">ذخیره نشد: {{note}}</p>{% endif %}
 {% if real.pos %}<p dir="ltr">{{real.pos.symbol}} qty {{real.pos.qty}} · entry {{real.pos.entry}} · stop {{real.pos.stop}} · tp {{real.pos.tp}}</p>{% endif %}</div>
 <form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
