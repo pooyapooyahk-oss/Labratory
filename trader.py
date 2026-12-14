@@ -25,7 +25,10 @@ class PaperTrader:
     }
     USD_IRT_RATE = 270000.0  # Fallback IRT per USD; Tabdeal USDT/IRT rate is preferred.
     LEVERAGE = 3.0
-    TRADE_FEE_PCT = 0.0005
+    TRADE_FEE_PCT = 0.0005  # taker fee (market orders, stop-loss)
+    MAKER_FEE_PCT = 0.0002  # maker fee (resting limit orders); used only while maker mode is on
+    ENTRY_TTL_SECONDS = 120  # maker mode: an entry order the price never reaches is cancelled after this
+    EXIT_TTL_SECONDS = 60  # maker mode: same for a non-urgent (RSI/MACD) exit order
     BUY_COOLDOWN_SECONDS = 180
     # Max share of a coin's budget lost if the stop is hit. None = original sizing.
     RISK_PROFILES = {'current': None, 'low': 0.05, 'medium': 0.10, 'high': 0.20}
@@ -87,11 +90,14 @@ class PaperTrader:
                 raise ValueError('initial_capital must be a finite positive amount')
             self.INITIAL_CAPITAL = float(initial_capital)
         self.trend_candles = {}  # coin -> (15m closes, last close time)
+        self.books = {}  # coin -> (best bid, best ask) in USD from the last price fetch
+        self.pending_entry = {}  # maker mode: resting entry orders (short-lived, not saved)
+        self.pending_exit = {}  # maker mode: resting exit orders (short-lived, not saved)
         self.load_state()
 
     def save_state(self):
         with self.lock:
-            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived, 'withdraw_mode': self.withdraw_mode, 'disabled': sorted(self.disabled)}
+            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived, 'withdraw_mode': self.withdraw_mode, 'disabled': sorted(self.disabled), 'maker_mode': self.maker_mode, 'maker_fee_pct': self.MAKER_FEE_PCT, 'maker_stats': self.maker_stats}
             directory = os.path.dirname(os.path.abspath(self.STATE_FILE))
             temp_path = None
             try:
@@ -124,6 +130,28 @@ class PaperTrader:
             self.risk_profile, self.TRADE_FEE_PCT, self.max_open = risk_profile, fee, max_open
             self.save_state()
 
+    def set_maker(self, enabled, fee_percent):
+        """Switch maker mode on/off (off = the original taker behaviour) and set the maker fee."""
+        fee = float(fee_percent) / 100.0
+        if not 0 <= fee <= 0.01:
+            raise ValueError('Invalid maker fee')
+        with self.lock:
+            self.MAKER_FEE_PCT = fee
+            self.maker_mode = bool(enabled)
+            self.pending_entry.clear()  # resting orders never survive a mode change
+            self.pending_exit.clear()
+            self.save_state()
+
+    def fee_rate(self, kind):
+        """Maker fee for 'entry' and 'tp' while maker mode is on; the taker fee for everything else."""
+        if self.maker_mode and kind in ('entry', 'tp'):
+            return float(self.MAKER_FEE_PCT)
+        return float(self.TRADE_FEE_PCT)
+
+    def book(self, coin, price):
+        """(best bid, best ask) of the last fetch; the mid price on both sides if unknown."""
+        return self.books.get(coin, (price, price))
+
     def risk_margin_cap(self, coin, leverage):
         """Margin that may still be added so a stop-out loses at most R of the coin's budget.
 
@@ -133,13 +161,15 @@ class PaperTrader:
         if risk is None:
             return float('inf')
         used = self.position_margin[coin] if self.holdings[coin] > 0 else 0.0
-        loss_per_margin = leverage * (self.stop_distance_fraction(leverage) + 2 * self.TRADE_FEE_PCT)
+        loss_per_margin = leverage * (self.stop_distance_fraction(leverage) + self.fee_rate('entry') + self.fee_rate('sl'))
         return max(0.0, (self.cash[coin] + used) * risk / loss_per_margin - used)
 
-    def log_order(self, coin, action, side, quantity, price, borrow, stop=None, tp=None):
+    def log_order(self, coin, action, side, quantity, price, borrow, stop=None, tp=None, otype='MARKET'):
         """Record the margin order a live mode would need. Nothing is sent to the exchange."""
-        params = {'symbol': self.COINS[coin]['symbol'] + 'USDT', 'side': side, 'type': 'MARKET',
+        params = {'symbol': self.COINS[coin]['symbol'] + 'USDT', 'side': side, 'type': otype,
                   'quantity': round(quantity, 8), 'borrow_quantity': round(max(borrow, 0.0), 8)}
+        if otype != 'MARKET':
+            params.update(price=price, timeInForce='GTC')
         self.orders = (self.orders + [{'time': time.time(), 'action': action, 'price': price,
                                        'stop': stop, 'tp': tp, 'params': params}])[-100:]
 
@@ -201,6 +231,8 @@ class PaperTrader:
         self.loop_count = 0
         self.risk_profile = 'current'
         self.max_open = 0  # 0 = no limit
+        self.maker_mode = False  # False = the original behaviour: market orders, taker fee
+        self.maker_stats = {'entry_filled': 0, 'entry_expired': 0, 'exit_filled': 0, 'exit_expired': 0}
         self.withdraw_mode = False  # True: no new entries or adds, exits still run
         self.disabled = set()  # coins switched off: no new entries or adds, exits still run
         self.position_leverage = {c: 3.0 for c in self.COINS}
@@ -225,6 +257,9 @@ class PaperTrader:
                 self.risk_profile = data['risk_profile']
             self.TRADE_FEE_PCT = float(data.get('fee_pct', self.TRADE_FEE_PCT))
             self.max_open = int(data.get('max_open', 0))
+            self.maker_mode = bool(data.get('maker_mode', False))
+            self.MAKER_FEE_PCT = float(data.get('maker_fee_pct', self.MAKER_FEE_PCT))
+            self.maker_stats.update({k: int(v) for k, v in data.get('maker_stats', {}).items() if k in self.maker_stats})
             self.orders = data.get('orders', [])[-100:]
             self.withdraw_mode = bool(data.get('withdraw_mode', False))
             self.disabled = set(data.get('disabled', [])) & set(self.COINS)
@@ -314,6 +349,7 @@ class PaperTrader:
             pass  # Use fallback conversion if the USDT/IRT book is unavailable.
 
         url = 'https://api1.tabdeal.org/r/api/v1/depth'
+        books = {}
         for coin, info in self.COINS.items():
             try:
                 response = self.session.get(url, params={'symbol': info['symbol'] + 'IRT'}, timeout=6)
@@ -326,9 +362,12 @@ class PaperTrader:
                 usd_price = price / rate if price is not None and rate > 0 else None
                 if usd_price is not None and math.isfinite(usd_price) and usd_price > 0:
                     prices[coin] = usd_price
+                    if bid is not None and ask is not None:
+                        books[coin] = (bid / rate, ask / rate)
             except Exception:
                 # A malformed or unavailable book for one coin must not discard others.
                 continue
+        self.books = books
         return prices
 
     def get_prices(self):
@@ -518,7 +557,11 @@ class PaperTrader:
             if d * (stop - entry) >= entry * self.FEE_BUFFER_PCT * 0.25:
                 return 'Breakeven stop (protected after +1R run)'
             return f'Stop loss ({self.stop_distance_fraction(self.position_leverage[coin]):.2%} from entry)'
-        if tp is not None and d * (price - tp) >= 0:
+        seen = price
+        if self.maker_mode:  # a resting take-profit order fills only when the book trades up to it
+            bid, ask = self.book(coin, price)
+            seen = bid if d > 0 else ask
+        if tp is not None and d * (seen - tp) >= 0:
             return f'Take-profit hit (+{self.TP_R:g}R target)'
         return None
 
@@ -579,7 +622,7 @@ class PaperTrader:
                             macd > macd_signal and rsi <= 100 - self.RSI_MACD_EXIT_MIN):
                         reason = 'MACD exit in profit'
                 if reason:
-                    self.close_position(coin, price, reason)
+                    self.exit_position(coin, price, reason)
                     return
 
             current_time = time.time()
@@ -589,7 +632,8 @@ class PaperTrader:
                 signal = 0  # never add against an open position
             if signal != self.trend(coin):
                 signal = 0  # only LONG in a 15m uptrend, only SHORT in a 15m downtrend
-            if (signal and not self.withdraw_mode and coin not in self.disabled and self.cash[coin] > self.MIN_SPEND_USD
+            if (signal and not self.withdraw_mode and coin not in self.disabled and coin not in self.pending_entry
+                    and self.cash[coin] > self.MIN_SPEND_USD
                     and current_time - self.last_buy_time.get(coin, 0.0) >= self.BUY_COOLDOWN_SECONDS):
                 prior = self.history[coin][-11:-1]
                 extreme = prior and (price < min(prior) if signal > 0 else price > max(prior))
@@ -601,7 +645,8 @@ class PaperTrader:
                     if stop_px and signal * (entry - stop_px) > 0 and signal * (entry - price) > 0.5 * signal * (entry - stop_px):
                         return
                 if (self.max_open and quantity <= 0
-                        and sum(q > 0 for q in self.holdings.values()) >= self.max_open):
+                        and sum(q > 0 for q in self.holdings.values())
+                        + sum(1 for c in self.pending_entry if self.holdings[c] <= 0) >= self.max_open):
                     return
                 allocation_pct = min(max(float(self.ALLOCATION_PCT), 0.0), 1.0)
                 buffer_pct = min(max(float(self.MIN_CASH_BUFFER_PCT), 0.0), 1.0)
@@ -610,46 +655,112 @@ class PaperTrader:
                 leverage = float(self.LEVERAGE)
                 # Fee on NOTIONAL (qty * price), same basis as exit fee — was wrongly charged on margin only
                 # principal + principal*lev*fee <= cash  =>  principal <= cash / (1 + lev*fee)
-                fee_rate = float(self.TRADE_FEE_PCT)
+                fee_rate = self.fee_rate('entry')
                 max_principal = self.cash[coin] / max(1.0 + leverage * fee_rate, 1e-9)
                 principal = min(spend_amount, max_principal, self.risk_margin_cap(coin, leverage))
                 if principal < self.MIN_SPEND_USD:
                     return
-                entry_fee = principal * leverage * fee_rate
-                new_quantity = principal * leverage / price
-                old_quantity = self.holdings[coin]
-                old_margin = self.position_margin.get(coin, 0.0) or (
-                    old_quantity * self.buy_price[coin] / max(self.position_leverage.get(coin, leverage), 1e-12)
-                    if old_quantity > 0 else 0.0)
-                total_quantity = old_quantity + new_quantity
-                total_margin = old_margin + principal
-                if total_quantity <= 0 or total_margin <= 0:
+                if self.maker_mode:
+                    # Rest a limit order on our own side of the book; it fills only if price comes to it.
+                    bid, ask = self.book(coin, price)
+                    self.pending_entry[coin] = {'signal': signal, 'limit': bid if signal > 0 else ask,
+                                                'principal': principal, 'rsi': rsi, 'created': current_time}
+                    self.last_buy_time[coin] = current_time
                     return
-                self.buy_price[coin] = (old_quantity * self.buy_price[coin] + new_quantity * price) / total_quantity
-                self.holdings[coin] = total_quantity
-                self.position_leverage[coin] = total_quantity * self.buy_price[coin] / total_margin
-                if old_quantity <= 0:
-                    self.side[coin] = signal
-                    self.highest_price[coin] = price
-                    self.position_entry_time[coin] = current_time
-                    self.position_entry_fees[coin] = 0.0
-                self.position_entry_fees[coin] += entry_fee
-                self.position_margin[coin] = total_margin
-                self.cash[coin] -= principal + entry_fee
-                if self.cash[coin] < 0:
-                    # numerical guard
-                    self.cash[coin] = 0.0
-                self.last_buy_time[coin] = current_time
-                if old_quantity <= 0:
-                    self.entry_info[coin] = {'rsi': round(rsi, 1), 'adds': 0}
-                elif coin in self.entry_info:
-                    self.entry_info[coin]['adds'] += 1
-                self.track_best(coin, price)
-                # Long borrows USDT, short borrows the coin itself
-                self.log_order(coin, 'OPEN', 'BUY' if signal > 0 else 'SELL', new_quantity, price,
-                               principal * (leverage - 1) if signal > 0 else new_quantity,
-                               self.effective_stop_price(coin), self.take_profit_price(coin))
-                # reason kept for clarity / future UI; opens are not listed as closed trades
+                self.open_fill(coin, signal, price, principal, rsi, fee_rate)
+
+    def open_fill(self, coin, signal, price, principal, rsi, fee_rate, otype='MARKET'):
+        """Book a filled entry: a market order now, or a resting limit order that was hit."""
+        leverage = float(self.LEVERAGE)
+        current_time = time.time()
+        entry_fee = principal * leverage * fee_rate
+        new_quantity = principal * leverage / price
+        old_quantity = self.holdings[coin]
+        old_margin = self.position_margin.get(coin, 0.0) or (
+            old_quantity * self.buy_price[coin] / max(self.position_leverage.get(coin, leverage), 1e-12)
+            if old_quantity > 0 else 0.0)
+        total_quantity = old_quantity + new_quantity
+        total_margin = old_margin + principal
+        if total_quantity <= 0 or total_margin <= 0:
+            return False
+        self.buy_price[coin] = (old_quantity * self.buy_price[coin] + new_quantity * price) / total_quantity
+        self.holdings[coin] = total_quantity
+        self.position_leverage[coin] = total_quantity * self.buy_price[coin] / total_margin
+        if old_quantity <= 0:
+            self.side[coin] = signal
+            self.highest_price[coin] = price
+            self.position_entry_time[coin] = current_time
+            self.position_entry_fees[coin] = 0.0
+        self.position_entry_fees[coin] += entry_fee
+        self.position_margin[coin] = total_margin
+        self.cash[coin] -= principal + entry_fee
+        if self.cash[coin] < 0:
+            # numerical guard
+            self.cash[coin] = 0.0
+        self.last_buy_time[coin] = current_time
+        if old_quantity <= 0:
+            self.entry_info[coin] = {'rsi': round(rsi, 1), 'adds': 0}
+        elif coin in self.entry_info:
+            self.entry_info[coin]['adds'] += 1
+        self.track_best(coin, price)
+        # Long borrows USDT, short borrows the coin itself
+        self.log_order(coin, 'OPEN', 'BUY' if signal > 0 else 'SELL', new_quantity, price,
+                       principal * (leverage - 1) if signal > 0 else new_quantity,
+                       self.effective_stop_price(coin), self.take_profit_price(coin), otype)
+        return True
+
+    def exit_position(self, coin, price, reason):
+        """Decide how a position is closed. Maker mode off: always a market close (original behaviour)."""
+        if not self.maker_mode:
+            return self.close_position(coin, price, reason)
+        if reason.startswith('Take-profit'):
+            # resting limit order at the target: fills exactly at the target price, maker fee
+            self.pending_exit.pop(coin, None)
+            return self.close_position(coin, self.take_profit_price(coin) or price, reason,
+                                       self.MAKER_FEE_PCT, True)
+        if reason.startswith(('RSI exit', 'MACD exit')):
+            # not urgent: rest a limit order on our own side of the book and wait for it
+            if coin not in self.pending_exit:
+                bid, ask = self.book(coin, price)
+                self.pending_exit[coin] = {'limit': ask if self.side[coin] > 0 else bid,
+                                           'reason': reason, 'created': time.time()}
+            return False
+        # stop-loss, breakeven stop, manual: must get out now, taker
+        self.pending_exit.pop(coin, None)
+        return self.close_position(coin, price, reason)
+
+    def process_pending(self, coin, price):
+        """Maker mode: fill, expire or cancel this coin's resting limit orders from the current book."""
+        now = time.time()
+        bid, ask = self.book(coin, price)
+        order = self.pending_entry.get(coin)
+        if order:
+            signal, limit = order['signal'], order['limit']
+            if self.withdraw_mode or coin in self.disabled or now - order['created'] > self.ENTRY_TTL_SECONDS:
+                del self.pending_entry[coin]
+                self.maker_stats['entry_expired'] += 1
+            elif (ask <= limit) if signal > 0 else (bid >= limit):
+                del self.pending_entry[coin]
+                fee_rate = self.fee_rate('entry')
+                principal = order['principal']
+                lev = float(self.LEVERAGE)
+                if ((self.holdings[coin] > 0 and self.side[coin] != signal)
+                        or principal * (1.0 + lev * fee_rate) > self.cash[coin] + 1e-9):
+                    self.maker_stats['entry_expired'] += 1
+                elif self.open_fill(coin, signal, limit, principal, order['rsi'], fee_rate, 'LIMIT_MAKER'):
+                    self.maker_stats['entry_filled'] += 1
+        order = self.pending_exit.get(coin)
+        if order:
+            d, limit = self.side[coin], order['limit']
+            if self.holdings.get(coin, 0.0) <= 0:
+                del self.pending_exit[coin]
+            elif now - order['created'] > self.EXIT_TTL_SECONDS:
+                del self.pending_exit[coin]
+                self.maker_stats['exit_expired'] += 1
+            elif (bid >= limit) if d > 0 else (ask <= limit):
+                del self.pending_exit[coin]
+                if self.close_position(coin, limit, order['reason'], self.MAKER_FEE_PCT, True):
+                    self.maker_stats['exit_filled'] += 1
 
     def update_market(self, prices):
         """Apply live prices and enforce stop losses on every successful quote cycle."""
@@ -661,6 +772,8 @@ class PaperTrader:
                 # A stop loss must work immediately, without waiting for RSI/MACD warm-up.
                 if not math.isfinite(price) or price <= 0:
                     continue
+                if self.maker_mode:
+                    self.process_pending(coin, price)
                 quantity = self.holdings.get(coin, 0.0)
                 entry = self.buy_price.get(coin, 0.0)
                 leverage = self.position_leverage.get(coin, self.LEVERAGE)
@@ -669,14 +782,14 @@ class PaperTrader:
                     self.track_best(coin, price)
                     reason = self.price_exit(coin, price)
                     if reason:
-                        self.close_position(coin, price, reason)
+                        self.exit_position(coin, price, reason)
                 self.history[coin].append(price)
                 self.history[coin] = self.history[coin][-self.HISTORY_LIMIT:]
                 if self.history[coin] and self.calculate_rsi(self.history[coin], period=self.RSI_PERIOD) is not None:
                     self.evaluate(coin, price)
             self.save_state()
 
-    def close_position(self, coin, price, reason):
+    def close_position(self, coin, price, reason, fee_rate=None, maker=False):
         """Close a long position, returning remaining margin plus leveraged P/L."""
         with self.lock:
             quantity = self.holdings.get(coin, 0.0)
@@ -686,7 +799,7 @@ class PaperTrader:
             entry = float(self.buy_price.get(coin, 0.0))
             margin = quantity * entry / leverage
             pnl = self.side[coin] * (price - entry) * quantity
-            exit_fee = quantity * price * self.TRADE_FEE_PCT
+            exit_fee = quantity * price * (self.TRADE_FEE_PCT if fee_rate is None else fee_rate)
             entry_fees = float(self.position_entry_fees.get(coin, 0.0))
             margin = float(self.position_margin.get(coin, margin) or margin)
             net_pnl = pnl - entry_fees - exit_fee
@@ -694,8 +807,9 @@ class PaperTrader:
             close_dt = datetime.now()
             opened = float(self.position_entry_time.get(coin, 0.0))
             opened_dt = datetime.fromtimestamp(opened) if opened else close_dt
-            trade = {'id': time.time_ns(), 'time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'close_time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'open_time': opened_dt.strftime('%Y-%m-%d %H:%M:%S'), 'coin': self.COINS[coin]['symbol'], 'direction': 'LONG' if self.side[coin] > 0 else 'SHORT', 'entry_info': self.entry_info.pop(coin, None), 'quantity': quantity, 'buy_price': entry, 'sell_price': price, 'used_margin': margin, 'gross_pnl': pnl, 'entry_fees': entry_fees, 'exit_fee': exit_fee, 'total_fees': entry_fees + exit_fee, 'net_pnl': net_pnl, 'net_pnl_pct': (net_pnl / margin * 100.0) if margin else 0.0, 'holding_seconds': max(0, close_dt.timestamp() - opened), 'reason': reason}
-            self.log_order(coin, 'CLOSE', 'SELL' if self.side[coin] > 0 else 'BUY', quantity, price, 0.0)
+            trade = {'id': time.time_ns(), 'time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'close_time': close_dt.strftime('%Y-%m-%d %H:%M:%S'), 'open_time': opened_dt.strftime('%Y-%m-%d %H:%M:%S'), 'coin': self.COINS[coin]['symbol'], 'direction': 'LONG' if self.side[coin] > 0 else 'SHORT', 'entry_info': self.entry_info.pop(coin, None), 'quantity': quantity, 'buy_price': entry, 'sell_price': price, 'used_margin': margin, 'gross_pnl': pnl, 'entry_fees': entry_fees, 'exit_fee': exit_fee, 'total_fees': entry_fees + exit_fee, 'exit_fee_type': 'maker' if maker else 'taker', 'net_pnl': net_pnl, 'net_pnl_pct': (net_pnl / margin * 100.0) if margin else 0.0, 'holding_seconds': max(0, close_dt.timestamp() - opened), 'reason': reason}
+            self.log_order(coin, 'CLOSE', 'SELL' if self.side[coin] > 0 else 'BUY', quantity, price, 0.0,
+                           otype='LIMIT_MAKER' if maker else 'MARKET')
             self.cash[coin] += net_proceeds
             self.holdings[coin] = 0.0
             self.buy_price[coin] = 0.0
