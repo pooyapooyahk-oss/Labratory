@@ -557,7 +557,12 @@ def real_position_card():
     stop, tp = float(p.get('stop') or 0), float(p.get('tp') or 0)
     notional = entry * qty
     margin = notional / lev if lev else notional
-    pnl = side * (px - entry) * qty if px and entry else None
+    # Unrealized after estimated fees (entry + exit)
+    gross = side * (px - entry) * qty if px and entry else None
+    fee_pct = bot.fee_rate('sl')
+    entry_fee_est = (entry * qty * fee_pct) if entry and qty else 0.0
+    exit_fee_est = (px * qty * fee_pct) if px and qty else 0.0
+    pnl = (gross - entry_fee_est - exit_fee_est) if gross is not None else None
     pct = lambda a, b: side * (a / b - 1) * 100 if a and b else None
     f = lambda v, fmt='%.6g': (fmt % v) if v is not None else '—'
     sign = lambda v, fmt: (fmt % v) if v is not None else '—'
@@ -566,7 +571,9 @@ def real_position_card():
             ('تغییر قیمت (به نفع پوزیشن)', sign(pct(px, entry), '%+.2f%%')),
             ('حد ضرر', f'{p.get("stop", "—")}  ({sign(pct(stop, entry), "%+.2f%%")})'),
             ('حد سود', f'{p.get("tp", "—")}  ({sign(pct(tp, entry), "%+.2f%%")})'),
-            ('وجه تضمین (سرمایه درگیر)', f(margin, '%.2f $')), ('ارزش کل پوزیشن', f(notional, '%.2f $'))]
+            ('وجه تضمین (سرمایه درگیر)', f(margin, '%.2f $')), ('ارزش کل پوزیشن', f(notional, '%.2f $')),
+            ('کارمزد تخمینی (ورود+خروج)', f(entry_fee_est + exit_fee_est, '%.4f $')),
+            ('سود/زیان خالص (بعد از کارمزد)', sign(pnl, '%+.3f $'))]
     if lev > 1 and entry:
         rows.append(('قیمت تقریبی لیکویید شدن', f(entry * (1 - side / lev), '%.6g')))
     if p.get('opened'):
