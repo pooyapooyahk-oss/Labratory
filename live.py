@@ -101,9 +101,9 @@ class Live:
             self.wallet.update(ftotal=None, ffree=None, fpnl=None, ferror=str(e)[:150])
 
     def futures_balance(self):
-        """USDT in the pro leverage wallet: (total, free, open P/L). Read-only; the response shape is not confirmed."""
+        """USDT in the pro leverage wallet: (total, free, open P/L). Read-only; paths are from Tabdeal's docs, field names are not confirmed."""
         error = None
-        for path in ('/r/fapi/v1/balance', '/r/fapi/v2/balance', '/r/fapi/v1/account'):
+        for path in ('/r/fapi/v3/balance', '/r/fapi/v3/account'):
             try:
                 data = self.call('GET', path)
                 rows = data if isinstance(data, list) else data.get('assets') or data.get('balances') or [data]
@@ -154,7 +154,7 @@ class Live:
         step = f['LOT_SIZE']['stepSize'] if 'LOT_SIZE' in f else Decimal(1).scaleb(-int(m['quantityPrecision']))
         tick = f['PRICE_FILTER']['tickSize'] if 'PRICE_FILTER' in f else Decimal(1).scaleb(-int(m['pricePrecision']))
         notional = f.get('MIN_NOTIONAL', {})
-        return symbol, step, tick, float(notional.get('minNotional') or notional.get('notional') or 0)
+        return m['symbol'], step, tick, float(notional.get('minNotional') or notional.get('notional') or 0)
 
     def futures_symbol(self, symbol):
         """The exchange may want BTCUSDT or BTC_USDT: ask with a harmless read and keep the one it accepts."""
