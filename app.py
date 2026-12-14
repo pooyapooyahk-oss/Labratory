@@ -88,11 +88,18 @@ def archive_history():
     batch = bot.archive_batch()
     if not batch or time.time() - last_archive_try[0] < 60:
         return
-    lines = [f"{str(t.get('close_time', t.get('time', '')))[5:16]} {t.get('coin')} {t.get('direction', '')} "
-             f"{t.get('buy_price') or 0:.6g}→{t.get('sell_price') or 0:.6g} "
-             f"fee {t.get('total_fees') or 0:.2f} net {t.get('net_pnl') or 0:+.2f}$" for t in batch]
+    def clock(ts):
+        return datetime.fromtimestamp(ts, TEHRAN).strftime('%m-%d %H:%M')
+
+    lines = []
+    for t in batch:
+        closed = t.get('id', 0) / 1e9
+        opened = closed - (t.get('holding_seconds') or 0)
+        lines.append(f"{t.get('coin')} {t.get('direction', '')} | net {t.get('net_pnl') or 0:+.2f}$ | fee {t.get('total_fees') or 0:.2f}$\n"
+                     f"ورود {clock(opened)} @ {t.get('buy_price') or 0:.6g}\n"
+                     f"خروج {clock(closed)} @ {t.get('sell_price') or 0:.6g}")
     total = sum(t.get('net_pnl') or 0 for t in batch)
-    if telegram(f'📚 History ({len(batch)}) | net {total:+.2f}$ (times in UTC)\n' + '\n'.join(lines)):
+    if telegram(f'📚 History ({len(batch)}) | net {total:+.2f}$ (Tehran)\n\n' + '\n\n'.join(lines)):
         bot.drop_archived(batch)
     else:
         last_archive_try[0] = time.time()
