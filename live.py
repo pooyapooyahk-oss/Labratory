@@ -96,6 +96,24 @@ class Live:
             self.wallet['error'] = str(e)[:120]
         try:
             total, free, pnl = self.futures_balance()
+            # If exchange reports 0/missing open PnL but we track a position, compute from mark price
+            pos = self.s.get('pos') or {}
+            if pos and pos.get('ready') and pos.get('entry') and pos.get('qty'):
+                try:
+                    sym = str(pos.get('symbol') or '').replace('_', '')
+                    coin = next((c for c, i in self.bot.COINS.items() if i['symbol'] + 'USDT' == sym), self.s.get('coin'))
+                    px = self.bot.last_prices.get(coin)
+                    entry = float(pos['entry'])
+                    qty = float(str(pos['qty']).lstrip('-'))
+                    side = float(pos.get('side') or 1)
+                    if px and entry and qty:
+                        gross = side * (float(px) - entry) * qty
+                        fee = self.bot.fee_rate('sl')
+                        computed = gross - entry * qty * fee - float(px) * qty * fee
+                        if pnl is None or abs(float(pnl or 0)) < 1e-12:
+                            pnl = computed
+                except Exception:
+                    pass
             self.wallet.update(ftotal=total, ffree=free, fpnl=pnl, ferror='')
         except Exception as e:
             self.wallet.update(ftotal=None, ffree=None, fpnl=None, ferror=str(e)[:150])
