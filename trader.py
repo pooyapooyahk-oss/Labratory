@@ -821,8 +821,7 @@ class PaperTrader:
                 # A stop loss must work immediately, without waiting for RSI/MACD warm-up.
                 if not math.isfinite(price) or price <= 0:
                     continue
-                if self.paused:  # record history only
-                    self.history[coin] = (self.history[coin] + [price])[-self.HISTORY_LIMIT:]
+                if self.paused:  # history now holds closed 1m candles only (refreshed by the worker), so nothing to record
                     continue
                 if self.maker_mode:
                     self.process_pending(coin, price)
@@ -835,8 +834,7 @@ class PaperTrader:
                     reason = self.price_exit(coin, price)
                     if reason:
                         self.exit_position(coin, price, reason)
-                self.history[coin].append(price)
-                self.history[coin] = self.history[coin][-self.HISTORY_LIMIT:]
+                # RSI/MACD run on CLOSED 1m candles only; live ticks are used for stops, take-profit and fills
                 if self.history[coin] and self.calculate_rsi(self.history[coin], period=self.RSI_PERIOD) is not None:
                     self.evaluate(coin, price)
             self.save_state()

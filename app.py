@@ -176,6 +176,24 @@ def seed():
     return good == len(coins)
 
 
+def fetch_closed(coin):
+    """Closed 1m candles only (the forming candle is dropped), for RSI/MACD."""
+    closes, _, _, _ = sources.fetch(bot.COINS[coin]['symbol'], '1m', 120, min_bars=bot.MIN_REQUIRED_FOR_MACD + 5,
+                                    closed_only=True, ref_price=bot.last_prices.get(coin))
+    return coin, closes
+
+
+def refresh_history():
+    """Replace each coin's history with the latest closed 1m candles. A failed coin keeps its old history."""
+    with ThreadPoolExecutor(10) as pool:
+        got = dict(pool.map(fetch_closed, bot.COINS))
+    need = bot.MIN_REQUIRED_FOR_MACD + 5
+    with bot.lock:
+        for coin, closes in got.items():
+            if len(closes) >= need:
+                bot.history[coin] = closes[-bot.HISTORY_LIMIT:]
+
+
 def fetch_exit(coin):
     """Closed 15m candles for the trend filter, from the first candle source that answers."""
     closes, closed_at, _, _ = sources.fetch(bot.COINS[coin]['symbol'], '15m', 150, min_bars=50, closed_only=True,
@@ -203,7 +221,7 @@ def tabdeal_error():
 
 def worker():
     global status
-    seeded, last_try, last_exit = False, 0, 0
+    seeded, last_try, last_exit, last_minute = False, 0, 0, 0
     with bot.lock:
         seen = {t.get('id') for t in bot.trades}
     while True:
@@ -215,6 +233,10 @@ def worker():
             if time.time() - last_exit > 60:
                 last_exit = time.time()
                 refresh_trend_candles()
+            minute = int(time.time() // 60)
+            if seeded and minute != last_minute and time.time() % 60 >= 3:  # 3 s after the minute: the candle has closed
+                last_minute = minute
+                refresh_history()
             bot.paused = not running.is_set()
             if True:
                 if status == 'Fetching candles…':
@@ -782,6 +804,23 @@ def candles_chart():
     if not rows:
         abort(502)
     return [[int(r[0] * 1000), r[1], r[2], r[3], r[4]] for r in rows]
+
+
+@app.get('/probe')
+def probe():
+    """Read-only: GET a few candidate Tabdeal futures history endpoints and show the raw replies (find real field names)."""
+    sym = request.args.get('symbol', 'BTCUSDT')
+    paths = ['/r/fapi/v1/userTrades', '/r/fapi/v1/positionHistory', '/r/fapi/v1/historyPosition', '/r/fapi/v1/position/history',
+             '/r/fapi/v1/allOrders', '/r/fapi/v1/income', '/r/fapi/v1/positions', '/r/fapi/v1/position']
+    out = []
+    for path in paths:
+        try:
+            data = live.call('GET', path, symbol=sym)
+            text = json.dumps(data, ensure_ascii=False, indent=1)[:3500]
+            out.append(f'### {path}  -> OK\n{text}')
+        except Exception as e:
+            out.append(f'### {path}  -> {str(e)[:200]}')
+    return Response('\n\n'.join(out), mimetype='text/plain; charset=utf-8')
 
 
 @app.get('/health')
