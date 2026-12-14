@@ -248,7 +248,7 @@ class Live:
                              (not 0.5 <= tp <= 30, 'حد سود باید بین ۰٫۵ تا ۳۰ درصد باشد')):
                 if bad:
                     raise ValueError(why)
-            self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, auto=auto, on=False)
+            self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, auto=auto, on=False, error='')
             self.save()
 
     def enable(self):
