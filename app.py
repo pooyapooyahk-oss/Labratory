@@ -317,9 +317,10 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 
 <section id="home"><h3>🔴 حساب واقعی</h3>
 {% set w = wallet %}{% set p = real.pos if real.pos and real.pos.ready else none %}
+{% set real_open_pnl = real_card.pnl if real_card is defined and real_card and real_card.pnl is not none else (w.fpnl if w.fpnl is defined and w.fpnl is not none else none) %}
 <div class="cards"><div class="card c1">🚀 کیف اهرم حرفه‌ای<b dir="ltr">{{'$%.3f'|format(w.ftotal) if w.ftotal is defined and w.ftotal is not none else '—'}}</b></div>
 <div class="card c2">💵 آزاد برای معامله<b dir="ltr">{{'$%.3f'|format(w.ffree) if w.ffree is defined and w.ffree is not none else '—'}}</b></div>
-<div class="card c3">📈 سود/زیان باز<b dir="ltr">{{'%+.3f $'|format(w.fpnl) if w.fpnl is defined and w.fpnl is not none else '—'}}</b></div>
+<div class="card {{'c4' if real_open_pnl is not none and real_open_pnl>=0 else 'c5' if real_open_pnl is not none else 'c3'}}">📈 سود/زیان باز (بعد از کارمزد)<b dir="ltr">{{'%+.3f $'|format(real_open_pnl) if real_open_pnl is not none else '—'}}</b></div>
 <div class="card c4">📊 سود/زیان بسته‌شده (بدون کارمزد)<b dir="ltr">{{'%+.2f'|format(real.trades|selectattr('pnl')|sum(attribute='pnl'))}}</b></div></div>
 <p dir="auto">ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> · موجودی: {{w.time or 'هنوز خوانده نشده'}} <span class="r">{{w.error}} {{w.ferror}} {{real.error}}</span></p>
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
@@ -371,7 +372,10 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
  (t.net_after,'%+.2f $'|format(p.net),'g' if p.net>=0 else 'r'),(t.sl,'%+.2f $'|format(p.sl_usd),'g' if p.sl_usd>=0 else 'r'),(t.tp,'%+.2f $'|format(p.tp_usd),'g'),
  (xl.fees,'$%.4f'|format(p.entry_fees),''),(xl.exit_fee,'$%.4f'|format(p.exit_fee_est),''),
  (xl.opened,p.opened,''),(xl.held,p.held,''),(xl.rsi_in,p.rsi_in if p.rsi_in is not none else '—',''),(xl.adds,p.adds,'')] %}
-<div class="row"><span>{{label}}</span><b class="{{cls}}" dir="ltr">{{val}}</b></div>{% endfor %}</div>{% endfor %}
+<div class="row"><span>{{label}}</span><b class="{{cls}}" dir="ltr">{{val}}</b></div>{% endfor %}
+<form method="post" action="/action" style="margin-top:8px"><input type="hidden" name="csrf" value="{{csrf}}">
+<button name="do" value="sell:{{p.id}}" style="background:#be123c;width:100%" onclick="return confirm('بستن پوزیشن {{p.coin}}؟')">بستن پوزیشن</button></form>
+</div>{% endfor %}
 <h3>{{t.history}}</h3>
 {% if sums.count %}<div class="pos"><div class="row"><span>{{t.total_net}}</span><b dir="ltr" class="{{'g' if sums.net>=0 else 'r'}}">{{'%+.2f $'|format(sums.net)}}</b></div>
 <div class="row"><span>{{t.total_fee}}</span><b dir="ltr">${{'%.2f'|format(sums.fee)}}</b></div>
@@ -391,7 +395,9 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <div class="row" style="border:0"><span dir="ltr"><b>{{c.symbol}}</b> <b class="{{'g' if c.side=='LONG' else 'r'}}">{{c.side}}</b> · {{c.lev}}x</span>{% if c.pnl is not none %}<b dir="ltr" class="{{'g' if c.pnl>=0 else 'r'}}">{{'%+.3f $'|format(c.pnl)}} ({{'%+.1f'|format(c.pnl_pct)}}%)</b>{% endif %}</div>
 {% if not c.ready %}<div class="row"><span>⚠️ سفارش فرستاده شده ولی حد ضرر/سود هنوز تأیید نشده</span></div>{% endif %}
 {% for label,val in c.rows %}<div class="row"><span>{{label}}</span><b dir="ltr">{{val}}</b></div>{% endfor %}
-<div class="row"><span><small>سود/زیان تخمینی است و کارمزد را شامل نمی‌شود.</small></span></div></div>{% else %}<div class="pos">پوزیشن باز واقعی ندارید.</div>{% endif %}
+<form method="post" action="/action" style="margin-top:8px"><input type="hidden" name="csrf" value="{{csrf}}">
+<button name="do" value="live_close" style="background:#be123c;width:100%" onclick="return confirm('بستن پوزیشن واقعی {{c.symbol}}؟')">بستن پوزیشن</button></form>
+</div>{% else %}<div class="pos">پوزیشن باز واقعی ندارید.</div>{% endif %}
 </section>
 <section id="history"><h3>تاریخچه واقعی</h3>{% for x in real.trades %}<div class="pos" dir="ltr">{{x.time}} {{x.symbol}} · {{'%.6g'|format(x.entry)}} → {{'%.6g'|format(x.exit) if x.exit else '?'}} · <b>{{'%+.2f $'|format(x.pnl) if x.pnl is not none else '?'}}</b> · {{x.why}}</div>{% else %}<div class="pos">هنوز معامله‌ای نیست</div>{% endfor %}
 </section>
@@ -656,13 +662,21 @@ def action():
                 live.enable()
             elif do == 'live_stop':
                 live.emergency()
+            elif do == 'live_close':
+                with live.lock:
+                    if live.s.get('pos') and live.s['pos'].get('ready'):
+                        live.close('Manual close')
+                    else:
+                        live.note = 'پوزیشن باز آماده‌ای نیست'
             elif do == 'live_forget':
                 live.forget()
         except KeyError:
             live.note = 'فرم قدیمی است؛ صفحه را تازه کنید'
         except ValueError as e:
             live.note = str(e)
-        return redirect('/#settings')
+        except Exception as e:
+            live.note = str(e)[:150]
+        return redirect('/#positions' if do == 'live_close' else '/#settings')
     if do == 'start':
         running.set()
     elif do == 'stop':
