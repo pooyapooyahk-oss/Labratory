@@ -108,6 +108,15 @@ class Live:
         if not amt:
             return
         side = 1 if amt > 0 else -1
+        # Tabdeal may report positionAmt as always positive; read the direction field when there is one
+        for key in ('positionSide', 'side', 'direction', 'positionDirection', 'positionType'):
+            word = str(found.get(key) or '').upper()
+            if 'SHORT' in word or 'SELL' in word:
+                side = -1
+                break
+            if 'LONG' in word or 'BUY' in word:
+                side = 1
+                break
         qty = abs(amt)
         try:
             entry = float(found.get('entryPrice') or found.get('avgPrice') or found.get('entry') or 0)
@@ -143,12 +152,14 @@ class Live:
             'stop': stop,
             'tp': tp,
             'opened': time.time(),
+            'manual': True,  # opened outside the bot: the bot does not close it on its own stop
             'id': found.get('id') or found.get('positionId'),
         }
         self.s['coin'] = coin_found
         self.s['error'] = ''
         self.save()
-        self.say(f'Synced open position from exchange: {symbol} {qty:g} @ {entry:g} ({lev}x)')
+        self.say(f'Synced open position from exchange: {symbol} {qty:g} @ {entry:g} ({lev}x) side={"SHORT" if side < 0 else "LONG"}')
+        self.say('raw exchange row: ' + json.dumps(found, ensure_ascii=False)[:600])
 
     def refresh(self):
         """Balances for the dashboard, at most once a minute."""
@@ -605,7 +616,7 @@ class Live:
                             return self.futures_closed('closed on exchange (stop, target or liquidation)')
                         price = self.bot.last_prices.get(coin)
                         short = p.get('side', 1) < 0
-                        if signals_fresh and price and (price > float(p['stop']) * 1.002 if short else price < float(p['stop']) * 0.998):
+                        if signals_fresh and price and not p.get('manual') and (price > float(p['stop']) * 1.002 if short else price < float(p['stop']) * 0.998):
                             self.close('price rose through the stop' if short else 'price fell through the stop')
                         return
                     legs = [self.call('GET', '/r/api/v1/order', symbol=p['symbol'], origClientOrderId=p['cid'] + x)
