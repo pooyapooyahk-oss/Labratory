@@ -7,6 +7,7 @@ from flask import Flask, Response, abort, redirect, render_template_string, requ
 import candles as sources
 from trader import PaperTrader
 from exchange import read_account
+from live import Live
 
 PASSWORD = os.environ.get('APP_PASSWORD', '')
 BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
@@ -140,6 +141,9 @@ def telegram(text):
         return False
 
 
+live = Live(bot, lambda: (creds.get('ex_key', ''), creds.get('ex_secret', '')), telegram)
+
+
 conn = {'tabdeal': (None, '…'), 'candles': (None, '…'),
         'exit': (None, '…'),
         'storage': (None, '…' if REDIS_URL else 'Upstash not set')}  # (ok, detail)
@@ -224,6 +228,7 @@ def worker():
                 status = f'{source} | {time.strftime("%H:%M:%S")} UTC'
             else:
                 status = 'Stopped (stop-loss is not checked)'
+            live.step(running.is_set() and bool(conn['tabdeal'][0]))
             sync()
             with bot.lock:
                 new = [t for t in bot.trades if t.get('id') not in seen]
@@ -302,13 +307,27 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 .risk input:checked+span{background:#f0b90b;color:#111;font-weight:bold}
 </style>
 <header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">آزمایشگاه کریپتو پویا</h3></header>
-<nav id="nav">{% for k in ['home','positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
+<nav id="nav"><a href="#live">🔴 معامله واقعی</a><b>📝 کاغذی:</b>{% for k in ['home','positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
 <p><small dir="auto">{{status}}</small></p>
 {% if withdraw %}<div class="pos">💸 <b>{{t.wd_on_title}}</b><div class="row"><span>{{t.positions}}</span><b dir="ltr">{{opens|length}}</b></div>
 <div class="row"><span>{{t.cash}}</span><b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
 {% if not opens %}<p class="g">✅ {{t.wd_done}}</p>{% endif %}</div>{% endif %}
 <div style="background:#162231;border-radius:8px;padding:8px;font-size:13px">{% for name,c in conn.items() %}
 <div>{{'🟡' if c[0] is none else '🟢' if c[0] else '🔴'}} {{t[name]}}: <span dir="ltr">{{c[1]}}</span></div>{% endfor %}</div>
+<section id="live"><h3>🔴 معامله واقعی (پول واقعی)</h3>
+<div class="pos">وضعیت: <b>{{'روشن' if real.on else 'خاموش'}}</b>{% if real.error %}<p class="r" dir="auto">{{real.error}}</p>{% endif %}
+{% if real.pos %}<p dir="ltr">{{real.pos.symbol}} qty {{real.pos.qty}} · entry {{real.pos.entry}} · stop {{real.pos.stop}} · tp {{real.pos.tp}}</p>{% endif %}</div>
+<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
+<p>ارز <select name="coin">{% for c,i in all_coins.items() %}<option value="{{c}}" {{'selected' if c==real.coin}}>{{i.symbol}}</option>{% endfor %}</select></p>
+<p>مبلغ هر خرید (USDT) <input type="number" step="any" name="budget" value="{{real.budget}}"></p>
+<p>حد ضرر ٪ <input type="number" step="any" name="stop" value="{{real.stop}}"></p>
+<p>حد سود ٪ <input type="number" step="any" name="tp" value="{{real.tp}}"></p>
+<button name="do" value="live_save">ذخیره</button></form>
+<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
+<button name="do" value="live_on" onclick="return confirm('با پول واقعی روشن شود؟')">روشن کردن</button>
+<button name="do" value="live_stop" style="background:#be123c">توقف اضطراری و فروش</button>
+<button name="do" value="live_forget" onclick="return confirm('حساب تبدیل را دستی بررسی کرده‌اید؟')">پاک کردن خطا</button></form>
+{% for line in real.log %}<div class="pos" dir="ltr"><small>{{line}}</small></div>{% endfor %}</section>
 <section id="home"><div class="cards">
 <div class="card c1">💰 {{t.total}}<b dir="ltr">${{'{:,.2f}'.format(total)}}</b></div>
 <div class="card c2">💵 {{t.cash}}<b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
@@ -417,7 +436,7 @@ document.querySelectorAll('#tf button').forEach(b=>b.onclick=()=>{tf=b.dataset.i
 document.getElementById('menu').onclick=e=>{e.stopPropagation();nav.classList.toggle('on')};
 document.onclick=e=>{if(!nav.contains(e.target))nav.classList.remove('on')};
 onhashchange=show;show();
-setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&location.hash!=='#chart')location.reload();if(location.hash==='#chart')load()},10000)</script></html>'''
+setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&location.hash!=='#chart'&&location.hash!=='#live')location.reload();if(location.hash==='#chart')load()},10000)</script></html>'''
 
 
 TEXT = {
@@ -498,7 +517,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
-            PAGE, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
+            PAGE, real=live.s, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,
@@ -521,6 +540,19 @@ def home():
 @app.post('/action')
 def action():
     do = request.form.get('do')
+    if do and do.startswith('live_'):
+        try:
+            if do == 'live_save':
+                live.configure(*(request.form[k] for k in ('coin', 'budget', 'stop', 'tp')))
+            elif do == 'live_on' and not REDIS_URL:  # VPS only: state must stay on disk
+                live.enable()
+            elif do == 'live_stop':
+                live.emergency()
+            elif do == 'live_forget':
+                live.forget()
+        except (KeyError, ValueError):
+            abort(400)
+        return redirect('/#live')
     if do == 'start':
         running.set()
     elif do == 'stop':
@@ -587,3 +619,6 @@ def candles_chart():
 @app.get('/health')
 def health():
     return 'ok'
+
+
+ensure_worker()  # start on boot, without waiting for a first visitor
