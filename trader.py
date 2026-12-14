@@ -91,7 +91,7 @@ class PaperTrader:
 
     def save_state(self):
         with self.lock:
-            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived}
+            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived, 'withdraw_mode': self.withdraw_mode}
             directory = os.path.dirname(os.path.abspath(self.STATE_FILE))
             temp_path = None
             try:
@@ -166,6 +166,11 @@ class PaperTrader:
             self._drop_trades(batch)
             self.save_state()
 
+    def set_withdraw_mode(self, enabled):
+        with self.lock:
+            self.withdraw_mode = bool(enabled)
+            self.save_state()
+
     def load_state(self):
         defaults = {c: self.INITIAL_CAPITAL / len(self.COINS) for c in self.COINS}
         self.cash = defaults.copy()
@@ -181,6 +186,7 @@ class PaperTrader:
         self.loop_count = 0
         self.risk_profile = 'current'
         self.max_open = 0  # 0 = no limit
+        self.withdraw_mode = False  # True: no new entries or adds, exits still run
         self.position_leverage = {c: 3.0 for c in self.COINS}
         self.last_buy_time = {c: 0.0 for c in self.COINS}
         self.position_entry_time = {c: 0.0 for c in self.COINS}
@@ -204,6 +210,7 @@ class PaperTrader:
             self.TRADE_FEE_PCT = float(data.get('fee_pct', self.TRADE_FEE_PCT))
             self.max_open = int(data.get('max_open', 0))
             self.orders = data.get('orders', [])[-100:]
+            self.withdraw_mode = bool(data.get('withdraw_mode', False))
             self.archived.update(data.get('archived', {}))
             lev = data.get('leverage', 3)
             self.LEVERAGE = float(lev) if float(lev) in self.ALLOWED_LEVERAGES else 3.0
@@ -565,7 +572,7 @@ class PaperTrader:
                 signal = 0  # never add against an open position
             if signal != self.trend(coin):
                 signal = 0  # only LONG in a 15m uptrend, only SHORT in a 15m downtrend
-            if (signal and self.cash[coin] > self.MIN_SPEND_USD
+            if (signal and not self.withdraw_mode and self.cash[coin] > self.MIN_SPEND_USD
                     and current_time - self.last_buy_time.get(coin, 0.0) >= self.BUY_COOLDOWN_SECONDS):
                 prior = self.history[coin][-11:-1]
                 extreme = prior and (price < min(prior) if signal > 0 else price > max(prior))
