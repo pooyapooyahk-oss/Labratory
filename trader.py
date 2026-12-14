@@ -82,7 +82,7 @@ class PaperTrader:
             if not math.isfinite(float(initial_capital)) or float(initial_capital) <= 0:
                 raise ValueError('initial_capital must be a finite positive amount')
             self.INITIAL_CAPITAL = float(initial_capital)
-        self.exit_candles = {}  # coin -> (15m closes, last close time)
+        self.trend_candles = {}  # coin -> (15m closes, last close time)
         self.load_state()
 
     def save_state(self):
@@ -455,6 +455,16 @@ class PaperTrader:
                 'high': float(self.highest_price.get(coin, entry) or entry),
             }
 
+    def trend(self, coin):
+        """+1 up, -1 down, 0 unknown: last closed 15m close against its EMA50."""
+        closes, closed_at = self.trend_candles.get(coin, ([], 0.0))
+        if len(closes) < 50 or time.time() - closed_at > 1800:
+            return 0
+        ema = sum(closes[:50]) / 50
+        for value in closes[50:]:
+            ema += (value - ema) * 2 / 51
+        return 1 if closes[-1] > ema else -1 if closes[-1] < ema else 0
+
     def evaluate(self, coin, price):
         with self.lock:
             if not math.isfinite(price) or price <= 0:
@@ -469,19 +479,13 @@ class PaperTrader:
                 self.track_best(coin, price)
                 reason = self.price_exit(coin, price)
                 in_profit = d * (price - entry) >= entry * self.FEE_BUFFER_PCT
-                # Indicator exits: in profit only, judged on closed 15m candles
-                # (at least one candle must have closed since the position opened)
-                closes, closed_at = self.exit_candles.get(coin, ([], 0.0))
-                if (not reason and in_profit and closed_at > self.position_entry_time.get(coin, 0.0)
-                        and time.time() - closed_at < 1800):
-                    x_rsi = self.calculate_rsi(closes, period=self.RSI_PERIOD)
-                    x_macd, x_sig = self.calculate_macd(closes)
-                    if x_rsi is not None and x_macd is not None:
-                        if (x_rsi >= self.RSI_EXIT) if d > 0 else (x_rsi <= 100 - self.RSI_EXIT):
-                            reason = '15m RSI exit in profit'
-                        elif (x_macd < x_sig and x_rsi >= self.RSI_MACD_EXIT_MIN) if d > 0 else (
-                                x_macd > x_sig and x_rsi <= 100 - self.RSI_MACD_EXIT_MIN):
-                            reason = '15m MACD exit in profit'
+                # Indicator exits only when already in profit (mirrored for shorts)
+                if not reason and in_profit:
+                    if (rsi >= self.RSI_EXIT) if d > 0 else (rsi <= 100 - self.RSI_EXIT):
+                        reason = 'RSI exit in profit'
+                    elif (macd < macd_signal and rsi >= self.RSI_MACD_EXIT_MIN) if d > 0 else (
+                            macd > macd_signal and rsi <= 100 - self.RSI_MACD_EXIT_MIN):
+                        reason = 'MACD exit in profit'
                 if reason:
                     self.close_position(coin, price, reason)
                     return
@@ -491,6 +495,8 @@ class PaperTrader:
             signal = 1 if rsi <= 30 and macd > macd_signal else -1 if rsi >= 70 and macd < macd_signal else 0
             if quantity > 0 and signal != self.side[coin]:
                 signal = 0  # never add against an open position
+            if signal != self.trend(coin):
+                signal = 0  # only LONG in a 15m uptrend, only SHORT in a 15m downtrend
             if (signal and self.cash[coin] > self.MIN_SPEND_USD
                     and current_time - self.last_buy_time.get(coin, 0.0) >= self.BUY_COOLDOWN_SECONDS):
                 prior = self.history[coin][-11:-1]

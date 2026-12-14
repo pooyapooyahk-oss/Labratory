@@ -118,11 +118,11 @@ def fetch_exit(coin):
     return coin, None
 
 
-def refresh_exit_candles():
+def refresh_trend_candles():
     with ThreadPoolExecutor(10) as pool:
         got = {c: v for c, v in pool.map(fetch_exit, bot.COINS) if v}
     with bot.lock:
-        bot.exit_candles.update(got)
+        bot.trend_candles.update(got)
     conn['exit'] = (len(got) == len(bot.COINS), f'{len(got)}/{len(bot.COINS)} · {time.strftime("%H:%M:%S")} UTC')
 
 
@@ -148,7 +148,7 @@ def worker():
                 seeded = seed()
             if time.time() - last_exit > 60:
                 last_exit = time.time()
-                refresh_exit_candles()
+                refresh_trend_candles()
             if running.is_set():
                 if status == 'Fetching candles…':
                     status = 'Fetching live prices (can take 1 min)…'
@@ -262,16 +262,16 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings')l
 
 
 TEXT = {
-    'fa': dict(home='داشبورد', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل خروج ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
+    'fa': dict(home='داشبورد', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', binance='کندل (بایننس)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
-               mcols=['ارز', 'قیمت $', 'RSI', 'MACD'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
-    'en': dict(home='Dashboard', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m exit candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
+               mcols=['ارز', 'قیمت $', 'RSI', 'روند ۱۵د'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
+    'en': dict(home='Dashboard', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', binance='Candles (Binance)', positions='Open positions', market='Market', history='History', settings='Settings',
                total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
-               mcols=['Coin', 'Price $', 'RSI', 'MACD'], hcols=['Coin', 'Time', 'Net', 'Reason']),
+               mcols=['Coin', 'Price $', 'RSI', '15m trend'], hcols=['Coin', 'Time', 'Net', 'Reason']),
 }
 
 
@@ -302,7 +302,7 @@ def home():
             macd, sig = bot.calculate_macd(h)
             market.append((info['symbol'], f'{price:,.4f}' if price else '--',
                            f'{rsi:.1f}' if rsi is not None else '…',
-                           '…' if macd is None else ('🟢▲' if macd > sig else '🔴▼')))
+                           {1: '🟢▲', -1: '🔴▼', 0: '…'}[bot.trend(c)]))
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
