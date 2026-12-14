@@ -229,6 +229,7 @@ def worker():
             else:
                 status = 'Stopped (stop-loss is not checked)'
             live.step(running.is_set() and bool(conn['tabdeal'][0]))
+            live.refresh()
             sync()
             with bot.lock:
                 new = [t for t in bot.trades if t.get('id') not in seen]
@@ -307,7 +308,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 .risk input:checked+span{background:#f0b90b;color:#111;font-weight:bold}
 </style>
 <header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">آزمایشگاه کریپتو پویا</h3></header>
-<nav id="nav"><a href="#live">🔴 معامله واقعی</a><b>📝 کاغذی:</b>{% for k in ['home','positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
+<nav id="nav"><a href="#home">🔴 داشبورد واقعی</a><a href="#live">⚙️ کنترل ربات واقعی</a><b>📝 کاغذی:</b><a href="#paper">داشبورد کاغذی</a>{% for k in ['positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
 <p><small dir="auto">{{status}}</small></p>
 {% if withdraw %}<div class="pos">💸 <b>{{t.wd_on_title}}</b><div class="row"><span>{{t.positions}}</span><b dir="ltr">{{opens|length}}</b></div>
 <div class="row"><span>{{t.cash}}</span><b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
@@ -319,7 +320,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 {% if real.pos %}<p dir="ltr">{{real.pos.symbol}} qty {{real.pos.qty}} · entry {{real.pos.entry}} · stop {{real.pos.stop}} · tp {{real.pos.tp}}</p>{% endif %}</div>
 <form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
 <p>ارز <select name="coin">{% for c,i in all_coins.items() %}<option value="{{c}}" {{'selected' if c==real.coin}}>{{i.symbol}}</option>{% endfor %}</select></p>
-<p>مبلغ هر خرید (USDT) <input type="number" step="any" name="budget" value="{{real.budget}}"></p>
+<p>مبلغ هر خرید (USDT) — صفر یعنی کل موجودی تتر <input type="number" step="any" name="budget" value="{{real.budget}}"></p>
 <p>حد ضرر ٪ <input type="number" step="any" name="stop" value="{{real.stop}}"></p>
 <p>حد سود ٪ <input type="number" step="any" name="tp" value="{{real.tp}}"></p>
 <button name="do" value="live_save">ذخیره</button></form>
@@ -328,7 +329,20 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <button name="do" value="live_stop" style="background:#be123c">توقف اضطراری و فروش</button>
 <button name="do" value="live_forget" onclick="return confirm('حساب تبدیل را دستی بررسی کرده‌اید؟')">پاک کردن خطا</button></form>
 {% for line in real.log %}<div class="pos" dir="ltr"><small>{{line}}</small></div>{% endfor %}</section>
-<section id="home"><div class="cards">
+<section id="home"><h3>🔴 حساب واقعی</h3>
+{% set w = wallet %}{% set p = real.pos if real.pos and real.pos.ready else none %}
+{% set px = prices.get(real.coin) %}{% set held = (w.coin * px) if px else 0 %}
+<div class="cards"><div class="card c1">💰 کل (تتر + ارز انتخابی)<b dir="ltr">{{'$%.2f'|format(w.usdt + held) if w.usdt is not none else '—'}}</b></div>
+<div class="card c2">💵 تتر<b dir="ltr">{{'$%.2f'|format(w.usdt) if w.usdt is not none else '—'}}</b></div>
+<div class="card c3">🪙 ارز انتخابی<b dir="ltr">${{'%.2f'|format(held)}}</b></div>
+<div class="card c4">📊 سود/زیان بسته‌شده (بدون کارمزد)<b dir="ltr">{{'%+.2f'|format(real.trades|selectattr('pnl')|sum(attribute='pnl'))}}</b></div></div>
+<p dir="auto">ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> · موجودی: {{w.time or 'هنوز خوانده نشده'}} <span class="r">{{w.error}} {{real.error}}</span></p>
+<h3>پوزیشن باز</h3>{% if p %}<div class="pos" dir="ltr">{{p.symbol}} · qty {{p.qty}} · entry {{p.entry}} · stop {{p.stop}} · tp {{p.tp}}{% if px %} · now {{'%.6g'|format(px)}} ({{'%+.2f'|format((px/p.entry-1)*100)}}%){% endif %}</div>{% else %}<div class="pos">ندارد</div>{% endif %}
+<h3>تاریخچه واقعی</h3>{% for x in real.trades %}<div class="pos" dir="ltr">{{x.time}} {{x.symbol}} · {{'%.6g'|format(x.entry)}} → {{'%.6g'|format(x.exit) if x.exit else '?'}} · <b>{{'%+.2f $'|format(x.pnl) if x.pnl is not none else '?'}}</b> · {{x.why}}</div>{% else %}<div class="pos">هنوز معامله‌ای نیست</div>{% endfor %}
+<h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
+{% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
+<section id="paper"><h3>📝 معامله کاغذی</h3>
+<div class="cards">
 <div class="card c1">💰 {{t.total}}<b dir="ltr">${{'{:,.2f}'.format(total)}}</b></div>
 <div class="card c2">💵 {{t.cash}}<b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
 <div class="card c3">🪙 {{t.crypto}}<b dir="ltr">${{'{:,.2f}'.format(total-cash)}}</b></div>
@@ -440,7 +454,7 @@ setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&
 
 
 TEXT = {
-    'fa': dict(coins='ارزها', coins_help='ارز خاموش، خرید جدید ندارد ولی پوزیشن بازش مثل قبل مدیریت می\u200cشود.', is_on='روشن', is_off='خاموش', sell='فروش', wd_title='برداشت پول', wd_help='پوزیشن جدید باز نمی\u200cشود و پوزیشن\u200cهای باز با همان قوانین قبلی بسته می\u200cشوند. ربات را «توقف» نکنید.', wd_on='فعال کردن حالت برداشت', wd_off='بازگشت به معامله عادی', wd_on_title='حالت برداشت فعال است', wd_done='همه پول نقد است.', paper='حالت کاغذی: هیچ سفارشی به صرافی فرستاده نمی\u200cشود.', connection='اتصال فقط\u200cخواندنی تبدیل', check='بررسی اتصال و موجودی', connected='وصل شد', withdraw_warn='این کلید دسترسی برداشت دارد؛ آن را حذف کنید و کلید بدون برداشت بسازید.', taker='کارمزد تیکر (عدد صرافی)', progress='سنجش استراتژی', closed_count='معاملات بسته\u200cشده', open_net='سود/زیان پوزیشن\u200cهای باز', dry='سفارش\u200cهای آزمایشی (ارسال نشده)', no_orders='هنوز سفارشی ساخته نشده.', gross='سود/زیان قبل از کارمزد', net_after='سود خالص (بعد از کارمزد)', total_net='جمع سود خالص', total_fee='جمع کارمزد', wins='معاملات سودده', risk_title='حساسیت و ریسک', risk_current='فعلی (بدون تغییر)', risk_low='محتاط ۵٪', risk_medium='متعادل ۱۰٪', risk_high='جسور ۲۰٪', risk_help='درصد: حداکثر ضرر از بودجه هر ارز اگر حد ضرر بخورد. سیگنال\u200cها تغییر نمی\u200cکنند، فقط حجم معامله.', fee_rate='کارمزد هر طرف (٪)', max_open='حداکثر پوزیشن هم\u200cزمان', unlimited='بدون محدودیت', tg='ربات تلگرام', tg_token='توکن ربات', tg_chat='شناسه چت', test='تست', delete='حذف', exchange='صرافی', ex_help='معامله کاغذی است؛ کلیدها فقط برای خواندن موجودی استفاده می‌شوند. کلید بدون دسترسی برداشت بسازید.', saved='✅ ذخیره شد', failed='❌ انجام نشد', sent='✅ پیام تست ارسال شد', home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن‌ها', history_s='تاریخچه', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', candles='کندل (منبع خودکار)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', maker_title='حالت میکر (سفارش لیمیت)', maker_help='خاموش = حالت فعلی (سفارش بازار، کارمزد تیکر). روشن = ورود و حد سود با سفارش لیمیت و کارمزد میکر؛ حد ضرر همیشه تیکر است. سفارشی که قیمت به آن نرسد لغو می\u200cشود.', maker_state='وضعیت', maker_on_s='روشن (میکر)', maker_off_s='خاموش (حالت فعلی)', maker_fee='کارمزد میکر (٪)', maker_enable='روشن کردن حالت میکر', maker_disable='بازگشت به حالت فعلی (تیکر)', maker_save='ذخیره کارمزد', maker_ex='کارمزد میکر (عدد صرافی)', m_entry='ورودهای پرشده / کل', m_exit='خروج\u200cهای پرشده / کل', settings='تنظیمات',
+    'fa': dict(coins='ارزها', coins_help='ارز خاموش، خرید جدید ندارد ولی پوزیشن بازش مثل قبل مدیریت می\u200cشود.', is_on='روشن', is_off='خاموش', sell='فروش', wd_title='برداشت پول', wd_help='پوزیشن جدید باز نمی\u200cشود و پوزیشن\u200cهای باز با همان قوانین قبلی بسته می\u200cشوند. ربات را «توقف» نکنید.', wd_on='فعال کردن حالت برداشت', wd_off='بازگشت به معامله عادی', wd_on_title='حالت برداشت فعال است', wd_done='همه پول نقد است.', paper='حالت کاغذی: هیچ سفارشی به صرافی فرستاده نمی\u200cشود.', connection='اتصال فقط\u200cخواندنی تبدیل', check='بررسی اتصال و موجودی', connected='وصل شد', withdraw_warn='این کلید دسترسی برداشت دارد؛ آن را حذف کنید و کلید بدون برداشت بسازید.', taker='کارمزد تیکر (عدد صرافی)', progress='سنجش استراتژی', closed_count='معاملات بسته\u200cشده', open_net='سود/زیان پوزیشن\u200cهای باز', dry='سفارش\u200cهای آزمایشی (ارسال نشده)', no_orders='هنوز سفارشی ساخته نشده.', gross='سود/زیان قبل از کارمزد', net_after='سود خالص (بعد از کارمزد)', total_net='جمع سود خالص', total_fee='جمع کارمزد', wins='معاملات سودده', risk_title='حساسیت و ریسک', risk_current='فعلی (بدون تغییر)', risk_low='محتاط ۵٪', risk_medium='متعادل ۱۰٪', risk_high='جسور ۲۰٪', risk_help='درصد: حداکثر ضرر از بودجه هر ارز اگر حد ضرر بخورد. سیگنال\u200cها تغییر نمی\u200cکنند، فقط حجم معامله.', fee_rate='کارمزد هر طرف (٪)', max_open='حداکثر پوزیشن هم\u200cزمان', unlimited='بدون محدودیت', tg='ربات تلگرام', tg_token='توکن ربات', tg_chat='شناسه چت', test='تست', delete='حذف', exchange='صرافی', ex_help='معامله کاغذی است؛ کلیدها فقط برای خواندن موجودی استفاده می‌شوند. کلید بدون دسترسی برداشت بسازید.', saved='✅ ذخیره شد', failed='❌ انجام نشد', sent='✅ پیام تست ارسال شد', home='داشبورد', opened='ساعت ورود', closed='ساعت خروج', entry_price='قیمت ورود', exit_price='قیمت خروج', fee='کارمزد', why_in='دلیل ورود', why_out='دلیل خروج', empty='هنوز معامله‌ای بسته نشده.', why_long='روند ۱۵د صعودی، RSI={rsi}، MACD صعودی', why_short='روند ۱۵د نزولی، RSI={rsi}، MACD نزولی', chart='نمودار کندل', wallet='کیف پول', soon='بعداً با اتصال به صرافی واقعی فعال می‌شود.', home_s='داشبورد', chart_s='کندل', wallet_s='کیف پول', positions_s='پوزیشن کاغذی', history_s='تاریخچه کاغذی', margin='سرمایه درگیر', value='ارزش فعلی', net='سود/زیان فعلی', sl='در حد ضرر', tp='در حد سود', tabdeal='قیمت زنده (تبدیل)', storage='حافظه (Upstash)', exit='کندل روند ۱۵ دقیقه', candles='کندل (منبع خودکار)', positions='پوزیشن‌های باز', market='بازار', history='تاریخچه', maker_title='حالت میکر (سفارش لیمیت)', maker_help='خاموش = حالت فعلی (سفارش بازار، کارمزد تیکر). روشن = ورود و حد سود با سفارش لیمیت و کارمزد میکر؛ حد ضرر همیشه تیکر است. سفارشی که قیمت به آن نرسد لغو می\u200cشود.', maker_state='وضعیت', maker_on_s='روشن (میکر)', maker_off_s='خاموش (حالت فعلی)', maker_fee='کارمزد میکر (٪)', maker_enable='روشن کردن حالت میکر', maker_disable='بازگشت به حالت فعلی (تیکر)', maker_save='ذخیره کارمزد', maker_ex='کارمزد میکر (عدد صرافی)', m_entry='ورودهای پرشده / کل', m_exit='خروج\u200cهای پرشده / کل', settings='تنظیمات',
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
@@ -517,7 +531,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
-            PAGE, real=live.s, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
+            PAGE, real=live.s, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,

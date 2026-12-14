@@ -12,10 +12,16 @@ class Live:
         self.bot, self.keys, self.notify = bot, keys, notify
         self.lock = threading.RLock()
         self.path = os.path.join(os.path.dirname(bot.STATE_FILE), 'live_state.json')
-        self.s = dict(on=False, coin='bitcoin', budget=10.0, stop=3.0, tp=6.0, pos=None, error='', log=[], last=0)
+        self.s = dict(on=False, coin='bitcoin', budget=0.0, stop=3.0, tp=6.0, pos=None, error='', log=[], last=0)
         if os.path.exists(self.path):  # a damaged file stops startup on purpose
             with open(self.path) as f:
-                self.s.update(json.load(f))
+                old = json.load(f)
+            if 'trades' not in old:
+                old['budget'] = 0.0  # 0 = all free USDT
+            self.s.update(old)
+        self.s.setdefault('trades', [])
+        self.wallet = dict(usdt=None, coin=0.0, time='', error='')
+        self.checked = 0
 
     def save(self):
         with open(self.path + '.tmp', 'w') as f:
@@ -53,10 +59,43 @@ class Live:
         step = Decimal(str(step)).normalize()
         return format((Decimal(str(value)) / step).to_integral_value(ROUND_DOWN) * step, 'f')
 
+    def refresh(self):
+        """Balances for the dashboard, at most once a minute."""
+        if time.time() - self.checked < 60 or not all(self.keys()):
+            return
+        self.checked = time.time()
+        try:
+            rows = {x['asset']: float(x['free']) + float(x['freeze'])
+                    for x in self.call('GET', '/r/api/v1/account')['balances']}
+            base = self.bot.COINS[self.s['coin']]['symbol']
+            self.wallet = dict(usdt=rows.get('USDT', 0.0), coin=rows.get(base, 0.0),
+                               time=time.strftime('%H:%M:%S') + ' UTC', error='')
+        except Exception as e:
+            self.wallet['error'] = str(e)[:120]
+
+    def free_usdt(self):
+        rows = self.call('GET', '/r/api/v1/account')['balances']
+        return next((float(x['free']) for x in rows if x['asset'] == 'USDT'), 0.0)
+
+    def amount(self):
+        free = self.free_usdt()
+        return min(self.s['budget'] or free * 0.995, free * 0.995)  # small margin for price movement
+
+    def closed(self, sold, why):
+        p = self.s['pos']
+        done = float(sold.get('executedQty') or 0)
+        quote = float(sold.get('cumulativeQuoteQty') or sold.get('cummulativeQuoteQty') or 0)
+        price = quote / done if done and quote else None
+        pnl = (price - p['entry']) * done if price else None  # before fees
+        self.s['trades'] = [dict(time=time.strftime('%m-%d %H:%M'), symbol=p['symbol'], entry=p['entry'],
+                                 exit=price, pnl=pnl, why=why)] + self.s['trades'][:99]
+        self.s['pos'], self.checked = None, 0
+        self.say(f'closed {p["symbol"]}: {why}')
+
     def configure(self, coin, budget, stop, tp):
         budget, stop, tp = float(budget), float(stop), float(tp)
         with self.lock:
-            if self.s['pos'] or coin not in self.bot.COINS or not (0 < budget <= 100 and 0.5 <= stop <= 10 and 0.5 <= tp <= 30):
+            if self.s['pos'] or coin not in self.bot.COINS or not (budget >= 0 and 0.5 <= stop <= 10 and 0.5 <= tp <= 30):
                 raise ValueError('bad settings or position open')
             self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, on=False)
             self.save()
@@ -68,8 +107,8 @@ class Live:
                 if not account.get('canTrade') or account.get('canWithdraw'):
                     raise RuntimeError('key must allow trading and NOT withdrawal')
                 _, _, _, minimum = self.market()
-                if self.s['budget'] < minimum * 1.2:
-                    raise RuntimeError(f'budget too small, need at least {minimum * 1.2:g} USDT')
+                if self.amount() < minimum * 1.2:
+                    raise RuntimeError(f'balance or budget too small, need at least {minimum * 1.2:g} USDT')
                 self.s.update(on=True, error='')
             except Exception as e:
                 self.s.update(on=False, error=str(e)[:150])
@@ -83,11 +122,14 @@ class Live:
     def buy(self):
         symbol, step, tick, minimum = self.market()
         cid = f'pt{int(time.time())}'
+        amount = self.amount()
+        if amount < minimum * 1.2:
+            raise RuntimeError('balance too small')
         self.s.update(last=time.time(), pos={'symbol': symbol, 'cid': cid, 'ready': False})
         self.save()  # recorded before sending, so a crash is noticed
         price = self.bot.last_prices[self.s['coin']]
         order = self.call('POST', '/api/v1/order', symbol=symbol, side='BUY', type='MARKET',
-                          quantity=self.floor(self.s['budget'] / price, step), newClientOrderId=cid)
+                          quantity=self.floor(amount / price, step), newClientOrderId=cid)
         done = float(order['executedQty'])
         entry = float(order.get('cumulativeQuoteQty') or order['cummulativeQuoteQty']) / done
         fee = sum(float(x['commission']) for x in order.get('fills', []) if x['commissionAsset'] == symbol[:-4])
@@ -100,15 +142,14 @@ class Live:
         self.call('POST', '/api/v1/order/oco', symbol=symbol, side='SELL', quantity=qty, price=tp, stopPrice=stop,
                   stopLimitPrice=limit, listClientOrderId=cid + 'o', limitClientOrderId=cid + 't',
                   stopClientOrderId=cid + 's')
-        self.s['pos']['ready'] = True
+        self.s['pos']['ready'], self.checked = True, 0
         self.say(f'BUY {qty} {symbol} @ {entry:g} | stop {stop} | tp {tp}')
 
     def close(self, why):
         p = self.s['pos']
         self.call('DELETE', '/api/v1/orderList', symbol=p['symbol'], listClientOrderId=p['cid'] + 'o')
-        self.call('POST', '/api/v1/order', symbol=p['symbol'], side='SELL', type='MARKET', quantity=p['qty'])
-        self.s['pos'] = None
-        self.say(f'SOLD {p["qty"]} {p["symbol"]}: {why}')
+        sold = self.call('POST', '/api/v1/order', symbol=p['symbol'], side='SELL', type='MARKET', quantity=p['qty'])
+        self.closed(sold, why)
 
     def emergency(self):
         with self.lock:
@@ -140,8 +181,7 @@ class Live:
                             for x in 'ts']
                     for leg in legs:
                         if leg['status'] == 'FILLED':
-                            self.s['pos'] = None
-                            return self.say(f'closed {p["symbol"]} @ {leg["price"]}')
+                            return self.closed(leg, 'take-profit' if leg is legs[0] else 'stop-loss')
                     if all(x['status'] in ('CANCELED', 'REJECTED') for x in legs):
                         return self.halt('protective orders are gone')
                     bids = self.call('GET', '/r/api/v1/depth', False, symbol=p['symbol'])['bids']
