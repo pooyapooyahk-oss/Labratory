@@ -297,8 +297,8 @@ body{padding-bottom:100px}
 #bar{position:fixed;bottom:0;left:0;right:0;display:flex;background:#0f172a;padding:6px 0 calc(8px + env(safe-area-inset-bottom));z-index:1;box-shadow:0 -3px 16px #000a;border-top:1px solid #1e293b}
 #bar a{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:#94a3b8;text-decoration:none;font-size:11px;border-bottom:3px solid transparent}
 #bar svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#bar i{display:flex;height:28px}#bar a.on{color:#f0b90b;border-bottom-color:#f0b90b}
-#bar .mid i{width:60px;height:60px;margin-top:-34px;border-radius:50%;background:linear-gradient(135deg,#f0b90b,#d97706);color:#0f172a;align-items:center;justify-content:center;box-shadow:0 0 0 5px #0f172a,0 4px 12px #0008}
+#bar i{display:flex;height:28px}#bar a.on{color:#c084fc;border-bottom-color:#a855f7}
+#bar .mid i{width:60px;height:60px;margin-top:-34px;border-radius:50%;background:linear-gradient(135deg,#c084fc,#7c3aed);color:#fff;align-items:center;justify-content:center;box-shadow:0 0 0 5px #0f172a,0 0 16px #a855f788,0 4px 12px #0008}
 #tf button{padding:7px 9px;margin:2px}#tf button.on{background:#f0b90b;color:#111}
 .f{display:block;box-sizing:border-box;width:100%;direction:ltr;margin:8px 0;padding:10px;border-radius:8px;border:0;font:inherit}
 input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
@@ -384,7 +384,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <div class="row"><span><b>{{x.coin}}</b> <b class="{{'g' if x.side=='LONG' else 'r'}}">{{x.side}}</b></span><b dir="ltr" class="{{'g' if x.net>=0 else 'r'}}">{{'%+.2f $'|format(x.net)}} ({{'%+.1f'|format(x.pct)}}%)</b></div>
 {% for label,val in x.rows %}<div class="row"><span>{{label}}</span><b dir="auto">{{val}}</b></div>{% endfor %}</div>
 {% else %}<div class="pos">{{t.empty}}</div>{% endfor %}
-<div class="pos"><b>{{t.progress}}</b><div class="row"><span>{{t.closed_count}}</span><b dir="ltr">{{sums.count}} / 100</b></div>
+<div class="pos"><b>{{t.progress}}</b><div class="row"><span>{{t.closed_count}}</span><b dir="ltr">{{sums.count}} (نمایش {{trades|length}}/10)</b></div>
 <div class="row"><span>{{t.total_net}}</span><b dir="ltr">{{'%+.2f $'|format(sums.net)}}</b></div>
 <div class="row"><span>{{t.open_net}}</span><b dir="ltr">{{'%+.2f $'|format(opens|sum(attribute='net'))}}</b></div></div>
 <h3>{{t.dry}}</h3>
@@ -399,7 +399,22 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <button name="do" value="live_close" style="background:#be123c;width:100%" onclick="return confirm('بستن پوزیشن واقعی {{c.symbol}}؟')">بستن پوزیشن</button></form>
 </div>{% else %}<div class="pos">پوزیشن باز واقعی ندارید.</div>{% endif %}
 </section>
-<section id="history"><h3>تاریخچه واقعی</h3>{% for x in real.trades %}<div class="pos" dir="ltr">{{x.time}} {{x.symbol}} · {{'%.6g'|format(x.entry)}} → {{'%.6g'|format(x.exit) if x.exit else '?'}} · <b>{{'%+.2f $'|format(x.pnl) if x.pnl is not none else '?'}}</b> · {{x.why}}</div>{% else %}<div class="pos">هنوز معامله‌ای نیست</div>{% endfor %}
+<section id="history"><h3>تاریخچه واقعی</h3>
+{% for x in real.trades %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if x.pnl is not none and x.pnl>=0 else '#ef4444' if x.pnl is not none else '#f59e0b'}}">
+<div class="row" style="border:0"><span dir="ltr"><b>{{x.symbol}}</b> <b class="{{'g' if (x.side or 'LONG')=='LONG' else 'r'}}">{{x.side or 'LONG'}}</b>{% if x.lev %} · {{'%.3g'|format(x.lev)}}x{% endif %}</span>
+{% if x.pnl is not none %}<b dir="ltr" class="{{'g' if x.pnl>=0 else 'r'}}">{{'%+.3f $'|format(x.pnl)}}</b>{% else %}<b dir="ltr">—</b>{% endif %}</div>
+<div class="row"><span>زمان خروج</span><b dir="ltr">{{x.time}}</b></div>
+{% if x.qty %}<div class="row"><span>مقدار</span><b dir="ltr">{{'%.6g'|format(x.qty)}}</b></div>{% endif %}
+<div class="row"><span>قیمت ورود</span><b dir="ltr">{{'%.6g'|format(x.entry) if x.entry else '—'}}</b></div>
+<div class="row"><span>قیمت خروج</span><b dir="ltr">{{'%.6g'|format(x.exit) if x.exit else '—'}}</b></div>
+{% if x.entry and x.exit %}<div class="row"><span>تغییر قیمت</span><b dir="ltr" class="{{'g' if ((x.side or 'LONG')=='LONG' and x.exit>=x.entry) or ((x.side or 'LONG')=='SHORT' and x.exit<=x.entry) else 'r'}}">{{'%+.2f%%'|format(((x.exit/x.entry)-1)*100 if (x.side or 'LONG')=='LONG' else (1-(x.exit/x.entry))*100)}}</b></div>{% endif %}
+{% if x.stop %}<div class="row"><span>حد ضرر</span><b dir="ltr">{{x.stop}}</b></div>{% endif %}
+{% if x.tp %}<div class="row"><span>حد سود</span><b dir="ltr">{{x.tp}}</b></div>{% endif %}
+{% if x.fee_est is defined and x.fee_est is not none %}<div class="row"><span>کارمزد تخمینی</span><b dir="ltr">${{'%.4f'|format(x.fee_est)}}</b></div>{% endif %}
+{% if x.held is defined and x.held is not none %}<div class="row"><span>مدت نگه‌داری</span><b dir="ltr">{{'%d:%02d'|format(x.held//60, x.held%60)}}</b></div>{% endif %}
+<div class="row"><span>دلیل خروج</span><b dir="auto">{{x.why}}</b></div>
+</div>{% else %}<div class="pos">هنوز معامله‌ای نیست</div>{% endfor %}
+<p class="pos"><small>حداکثر ۱۰ معامله آخر نگه داشته می‌شود.</small></p>
 </section>
 <section id="chart"><h3>{{t.chart}}</h3>
 <select id="coin">{% for m in market %}<option>{{m[0]}}</option>{% endfor %}</select>

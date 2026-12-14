@@ -24,6 +24,7 @@ class Live:
                 old['budget'] = 0.0  # 0 = all free USDT
             self.s.update(old)
         self.s.setdefault('trades', [])
+        self.s['trades'] = list(self.s.get('trades') or [])[:10]
         self.wallet = dict(usdt=None, coin=0.0, time='', error='')
         self.checked = 0
         self.note = ''  # why the last settings save was refused (display only)
@@ -152,16 +153,60 @@ class Live:
         free = self.free_usdt()
         return min(self.s['budget'] or free * 0.995, free * 0.995)  # small margin for price movement
 
+    def _record_trade(self, p, exit_price, qty, why, pnl=None):
+        """Append one closed trade (max 10), notify Telegram with full details."""
+        side = int(p.get('side') or 1)
+        lev = float(p.get('lev') or 1)
+        entry = float(p.get('entry') or 0)
+        qty = float(qty or p.get('qty') or 0)
+        if qty and isinstance(qty, str):
+            qty = float(str(qty).lstrip('-'))
+        opened = float(p.get('opened') or 0)
+        held = int(time.time() - opened) if opened else None
+        if pnl is None and exit_price and entry and qty:
+            pnl = side * (float(exit_price) - entry) * qty
+        fee_est = None
+        try:
+            fee_pct = self.bot.fee_rate('sl')
+            fee_est = (entry + float(exit_price or entry)) * qty * fee_pct if entry and qty else None
+            if pnl is not None and fee_est is not None:
+                pnl = pnl - fee_est
+        except Exception:
+            pass
+        trade = dict(
+            time=time.strftime('%m-%d %H:%M'),
+            symbol=p.get('symbol'),
+            side='LONG' if side > 0 else 'SHORT',
+            lev=lev,
+            qty=qty,
+            entry=entry,
+            exit=float(exit_price) if exit_price else None,
+            pnl=pnl,
+            fee_est=fee_est,
+            held=held,
+            why=why,
+            stop=p.get('stop'),
+            tp=p.get('tp'),
+        )
+        self.s['trades'] = [trade] + list(self.s.get('trades') or [])[:9]
+        self.s['pos'], self.checked = None, 0
+        held_txt = f'{held // 60}m' if held is not None else '—'
+        pnl_txt = f'{pnl:+.3f} $' if pnl is not None else '?'
+        exit_txt = f'{trade["exit"]:.6g}' if trade['exit'] is not None else '?'
+        msg = (
+            f"REAL close {trade['symbol']} {trade['side']} {lev:g}x\n"
+            f"qty {qty:g} · entry {entry:.6g} → {exit_txt}\n"
+            f"net {pnl_txt} · held {held_txt}\n"
+            f"{why}"
+        )
+        self.say(msg)
+
     def closed(self, sold, why):
         p = self.s['pos']
         done = float(sold.get('executedQty') or 0)
         quote = float(sold.get('cumulativeQuoteQty') or sold.get('cummulativeQuoteQty') or 0)
         price = quote / done if done and quote else None
-        pnl = (price - p['entry']) * done if price else None  # before fees
-        self.s['trades'] = [dict(time=time.strftime('%m-%d %H:%M'), symbol=p['symbol'], entry=p['entry'],
-                                 exit=price, pnl=pnl, why=why)] + self.s['trades'][:99]
-        self.s['pos'], self.checked = None, 0
-        self.say(f'closed {p["symbol"]}: {why}')
+        self._record_trade(p, price, done or p.get('qty'), why)
 
     # ---- futures (leverage > 1) ----
     def futures_listed(self):
@@ -254,10 +299,15 @@ class Live:
 
     def futures_closed(self, why):
         p = self.s['pos']
-        self.s['trades'] = [dict(time=time.strftime('%m-%d %H:%M'), symbol=p['symbol'], entry=p['entry'],
-                                 exit=None, pnl=None, why=why)] + self.s['trades'][:99]
-        self.s['pos'], self.checked = None, 0
-        self.say(f'closed {p["symbol"]}: {why}')
+        # Prefer last mark price for exit when exchange does not return fill price
+        exit_px = None
+        try:
+            sym = str(p.get('symbol') or '').replace('_', '')
+            coin = next((c for c, i in self.bot.COINS.items() if i['symbol'] + 'USDT' == sym), self.s.get('coin'))
+            exit_px = self.bot.last_prices.get(coin)
+        except Exception:
+            pass
+        self._record_trade(p, exit_px, p.get('qty'), why)
 
     def configure(self, coin, budget, stop, tp, lev=1, short=False):
         try:

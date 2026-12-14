@@ -56,9 +56,9 @@ class PaperTrader:
     MIN_REQUIRED_FOR_MACD = 34  # MACD (12, 26, 9) warm-up samples
     HISTORY_LIMIT = 200  # Retain enough samples for stable RSI and MACD
     RSI_PERIOD = 14  # Standard 14-period RSI
-    KEEP_TRADES = 10  # always stay in the app
-    ARCHIVE_BATCH = 20  # sent to Telegram together, then removed
-    HISTORY_TRADES_LIMIT = 300  # enough closed trades to judge the strategy
+    KEEP_TRADES = 10  # always stay in the app (UI history)
+    ARCHIVE_BATCH = 10  # oldest batch archived after limit
+    HISTORY_TRADES_LIMIT = 10  # keep only the last 10 closed trades in the app
     @classmethod
     def stop_distance_fraction(cls, leverage):
         leverage = float(leverage)
@@ -558,7 +558,9 @@ class PaperTrader:
                      'reason': reason, 'leverage': leverage or self.position_leverage.get(coin, self.LEVERAGE),
                       'fee': float(fee or 0.0), 'net_pnl': net_pnl, 'net_proceeds': net_proceeds}
             self.trades.append(trade)
-            self.trades = self.trades[-20:]
+            overflow = self.trades[:-self.HISTORY_TRADES_LIMIT]
+            if overflow:
+                self._drop_trades(overflow)
             self.save_state()
 
     def risk_per_unit(self, coin):
