@@ -321,7 +321,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <div class="cards"><div class="card c1">🚀 کیف اهرم حرفه‌ای<b dir="ltr">{{'$%.3f'|format(w.ftotal) if w.ftotal is defined and w.ftotal is not none else '—'}}</b></div>
 <div class="card c2">💵 آزاد برای معامله<b dir="ltr">{{'$%.3f'|format(w.ffree) if w.ffree is defined and w.ffree is not none else '—'}}</b></div>
 <div class="card {{'c4' if real_open_pnl is not none and real_open_pnl>=0 else 'c5' if real_open_pnl is not none else 'c3'}}">📈 سود/زیان باز (بعد از کارمزد)<b dir="ltr">{{'%+.3f $'|format(real_open_pnl) if real_open_pnl is not none else '—'}}</b></div>
-<div class="card c4">📊 سود/زیان بسته‌شده (بدون کارمزد)<b dir="ltr">{{'%+.2f'|format(real.trades|selectattr('pnl')|sum(attribute='pnl'))}}</b></div></div>
+<div class="card {{'c4' if real_closed_pnl>=0 else 'c5'}}">📊 سود/زیان بسته‌شده (بعد از کارمزد)<b dir="ltr">{{'%+.3f'|format(real_closed_pnl)}}</b></div></div>
 <p dir="auto">ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> · موجودی: {{w.time or 'هنوز خوانده نشده'}} <span class="r">{{w.error}} {{w.ferror}} {{real.error}}</span></p>
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
 {% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
@@ -634,6 +634,7 @@ def home():
         # Mark-to-market after estimated exit fees on open positions
         total = cash + sum(p['margin'] + p['gross'] - p['exit_fee_est'] for p in opens)
         open_pnl = sum(p['net'] for p in opens)
+        real_closed_pnl = sum((t.get('pnl') or 0) for t in (live.s.get('trades') or []))
         market = []
         for c, info in bot.COINS.items():
             price, h = bot.last_prices.get(c), bot.history[c]
@@ -645,7 +646,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
-            PAGE, short=bot.allow_short, real=live.s, real_card=real_position_card(), xl=XL[lang], note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl,
+            PAGE, short=bot.allow_short, real=live.s, real_card=real_position_card(), xl=XL[lang], note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl, real_closed_pnl=real_closed_pnl,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,

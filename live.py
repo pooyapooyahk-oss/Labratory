@@ -155,22 +155,31 @@ class Live:
 
     def _record_trade(self, p, exit_price, qty, why, pnl=None):
         """Append one closed trade (max 10), notify Telegram with full details."""
+        if not p:
+            return
         side = int(p.get('side') or 1)
         lev = float(p.get('lev') or 1)
         entry = float(p.get('entry') or 0)
-        qty = float(qty or p.get('qty') or 0)
-        if qty and isinstance(qty, str):
-            qty = float(str(qty).lstrip('-'))
+        raw_qty = qty if qty is not None else p.get('qty') or 0
+        try:
+            qty = float(str(raw_qty).lstrip('-'))
+        except (TypeError, ValueError):
+            qty = 0.0
         opened = float(p.get('opened') or 0)
         held = int(time.time() - opened) if opened else None
-        if pnl is None and exit_price and entry and qty:
-            pnl = side * (float(exit_price) - entry) * qty
+        try:
+            exit_price = float(exit_price) if exit_price is not None else None
+        except (TypeError, ValueError):
+            exit_price = None
+        if pnl is None and exit_price is not None and entry and qty:
+            pnl = side * (exit_price - entry) * qty
         fee_est = None
         try:
             fee_pct = self.bot.fee_rate('sl')
-            fee_est = (entry + float(exit_price or entry)) * qty * fee_pct if entry and qty else None
-            if pnl is not None and fee_est is not None:
-                pnl = pnl - fee_est
+            if entry and qty:
+                fee_est = (entry + float(exit_price if exit_price is not None else entry)) * qty * fee_pct
+                if pnl is not None:
+                    pnl = pnl - fee_est
         except Exception:
             pass
         trade = dict(
@@ -180,7 +189,7 @@ class Live:
             lev=lev,
             qty=qty,
             entry=entry,
-            exit=float(exit_price) if exit_price else None,
+            exit=exit_price,
             pnl=pnl,
             fee_est=fee_est,
             held=held,
@@ -190,6 +199,8 @@ class Live:
         )
         self.s['trades'] = [trade] + list(self.s.get('trades') or [])[:9]
         self.s['pos'], self.checked = None, 0
+        self.s['on'] = False
+        self.save()  # persist before notify so a crash does not lose the close
         held_txt = f'{held // 60}m' if held is not None else '—'
         pnl_txt = f'{pnl:+.3f} $' if pnl is not None else '?'
         exit_txt = f'{trade["exit"]:.6g}' if trade['exit'] is not None else '?'
@@ -428,10 +439,21 @@ class Live:
 
     def close(self, why):
         p = self.s['pos']
-        if p.get('lev', 1) > 1:
-            self.call('DELETE', '/fapi/v1/position', symbol=p['symbol'])
-            return self.futures_closed(why)
-        self.call('DELETE', '/api/v1/orderList', symbol=p['symbol'], listClientOrderId=p['cid'] + 'o')
+        if not p:
+            return
+        if float(p.get('lev') or 1) > 1:
+            err = None
+            try:
+                self.call('DELETE', '/fapi/v1/position', symbol=p['symbol'])
+            except Exception as e:
+                err = e
+            # Always record locally even if the exchange call failed (may already be closed)
+            self.futures_closed(why if not err else f'{why} ({err})')
+            return
+        try:
+            self.call('DELETE', '/api/v1/orderList', symbol=p['symbol'], listClientOrderId=p['cid'] + 'o')
+        except Exception:
+            pass
         sold = self.call('POST', '/api/v1/order', symbol=p['symbol'], side='SELL', type='MARKET', quantity=p['qty'])
         self.closed(sold, why)
 
