@@ -305,6 +305,26 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 .risk{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}.risk input{position:absolute;opacity:0}
 .risk span{display:block;text-align:center;padding:10px;border-radius:8px;background:#ffffff14}
 .risk input:checked+span{background:#f0b90b;color:#111;font-weight:bold}
+
+@keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes shine{0%{background-position:0 50%}100%{background-position:200% 50%}}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 #a855f755}50%{box-shadow:0 0 0 7px #a855f700}}
+section.on{animation:fadeUp .35s ease both}
+.card,.pos{animation:fadeUp .45s ease both;transition:transform .2s,box-shadow .2s}
+.card:hover,.pos:hover{transform:translateY(-2px);box-shadow:0 8px 22px #0007}
+h3:not(header h3){display:inline-block;margin:14px 0 8px;padding:5px 14px;border-radius:10px;color:#fff;border-inline-start:4px solid #22d3ee;background:linear-gradient(90deg,#22d3ee33,#7c3aed44,#0000)}
+b.g,b.r{padding:1px 8px;border-radius:7px}b.g{background:#22c55e26}b.r{background:#ef444426}
+td:first-child{background:#fbbf2418}
+button,.b,select{cursor:pointer;position:relative;overflow:hidden;background-size:200% 100%;transition:transform .15s,box-shadow .25s,filter .2s}
+button:hover,.b:hover{transform:translateY(-2px);filter:brightness(1.12);box-shadow:0 6px 16px #0006;animation:shine 1.6s linear infinite}
+button:active,.b:active{transform:scale(.94);box-shadow:0 1px 4px #0008}
+button[value=start],button[value=live_on]{animation:pulse 2.2s infinite}
+button::after{content:'';position:absolute;inset:0;background:radial-gradient(circle,#fff6 10%,#0000 11%) center/1px 1px no-repeat;opacity:0;transition:background-size .45s,opacity .6s}
+button:active::after{background-size:300% 300%;opacity:1;transition:0s}
+#tf button{transition:all .2s}#tf button.on{box-shadow:0 0 12px #f0b90b88;transform:translateY(-1px)}
+#bar a{transition:color .2s,border-color .2s,transform .2s}#bar a:active{transform:scale(.9)}
+#bar a.on i{animation:fadeUp .3s ease both}
+nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-4px);background:#ffffff14}
 </style>
 <header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">آزمایشگاه کریپتو پویا</h3></header>
 <nav id="nav"><a href="#home">🔴 داشبورد واقعی</a><b>📝 کاغذی:</b><a href="#paper">داشبورد کاغذی</a>{% for k in ['positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
@@ -359,8 +379,7 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <div class="card c1">💰 {{t.total}}<b dir="ltr">${{'{:,.2f}'.format(total)}}</b></div>
 <div class="card c2">💵 {{t.cash}}<b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
 <div class="card c3">🪙 {{t.crypto}}<b dir="ltr">${{'{:,.2f}'.format(total-cash)}}</b></div>
-<div class="card {{'c4' if pnl>=0 else 'c5'}}">{{'📈' if pnl>=0 else '📉'}} {{t.pnl}}<b dir="ltr">{{'{:+,.2f}'.format(pnl)}}</b></div>
-<div class="card {{'c4' if open_pnl>=0 else 'c5'}}">{{'📈' if open_pnl>=0 else '📉'}} {{t.open_net}}<b dir="ltr">{{'{:+,.2f}'.format(open_pnl)}}</b></div></div>
+<div class="card {{'c4' if pnl>=0 else 'c5'}}">{{'📈' if pnl>=0 else '📉'}} {{t.pnl}}<b dir="ltr">{{'{:+,.2f}'.format(pnl)}}</b></div></div>
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
 {% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div><div class="pos">📝 {{t.paper}}</div>
 <h3>{{t.positions}}</h3>
@@ -478,11 +497,16 @@ try{const r=await fetch('/candles?coin='+c+'&interval='+i);if(!r.ok)throw r.stat
 if(c===$('coin').value&&i===tf)draw(d)}catch(e){$('info').textContent='Error: '+e}}
 function draw(d){const v=$('cv'),p=devicePixelRatio||1,W=v.clientWidth,H=v.clientHeight;v.width=W*p;v.height=H*p;
 const g=v.getContext('2d');g.scale(p,p);if(!d.length)return;
-const hi=Math.max(...d.map(k=>k[2])),lo=Math.min(...d.map(k=>k[3])),w=(W-60)/d.length,y=x=>10+(hi-x)/(hi-lo||1)*(H-20);
+const L=62,B=34,T=10,hi=Math.max(...d.map(k=>k[2])),lo=Math.min(...d.map(k=>k[3])),w=(W-L-4)/d.length,
+y=x=>T+(hi-x)/(hi-lo||1)*(H-T-B),z=n=>String(n).padStart(2,'0'),day=tf==='1d'||tf==='1w'||tf==='1M';
 g.font='10px sans-serif';
-for(let n=0;n<5;n++){const x=lo+(hi-lo)*n/4;g.fillStyle='#ffffff22';g.fillRect(0,y(x),W-58,1);g.fillStyle='#9ca3af';g.fillText(x.toPrecision(6),W-55,y(x)+3)}
-d.forEach((k,n)=>{g.fillStyle=k[4]>=k[1]?'#22c55e':'#ef4444';const x=n*w;
+for(let n=0;n<5;n++){const x=lo+(hi-lo)*n/4;g.fillStyle='#ffffff22';g.fillRect(L,y(x),W-L,1);g.fillStyle='#9ca3af';g.textAlign='right';g.fillText(x.toPrecision(6),L-5,y(x)+3)}
+d.forEach((k,n)=>{g.fillStyle=k[4]>=k[1]?'#22c55e':'#ef4444';const x=L+n*w;
 g.fillRect(x+w/2-.5,y(k[2]),1,y(k[3])-y(k[2]));g.fillRect(x+1,y(Math.max(k[1],k[4])),Math.max(w-2,1),Math.max(Math.abs(y(k[1])-y(k[4])),1))});
+g.textAlign='center';g.fillStyle='#9ca3af';const m=Math.min(5,d.length);
+for(let n=0;n<m;n++){const i=m>1?Math.round(n*(d.length-1)/(m-1)):0,t=new Date(d[i][0]),x=Math.min(Math.max(L+i*w+w/2,L+18),W-18);
+g.fillStyle='#ffffff22';g.fillRect(L+i*w+w/2,H-B,1,4);g.fillStyle='#9ca3af';
+g.fillText(day?t.getFullYear()+'':z(t.getHours())+':'+z(t.getMinutes()),x,H-B+16);g.fillText(z(t.getMonth()+1)+'/'+z(t.getDate()),x,H-B+28)}
 const l=d[d.length-1];$('info').textContent='O '+l[1]+'  H '+l[2]+'  L '+l[3]+'  C '+l[4]}
 $('coin').onchange=()=>{try{localStorage.coin=$('coin').value}catch(e){}load()};
 document.querySelectorAll('#tf button').forEach(b=>b.onclick=()=>{tf=b.dataset.i;try{localStorage.tf=tf}catch(e){}load()});
