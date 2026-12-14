@@ -317,12 +317,11 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 
 <section id="home"><h3>🔴 حساب واقعی</h3>
 {% set w = wallet %}{% set p = real.pos if real.pos and real.pos.ready else none %}
-{% set px = prices.get(real.coin) %}{% set held = (w.coin * px) if px else 0 %}
-<div class="cards"><div class="card c1">💰 کل (تتر + ارز انتخابی)<b dir="ltr">{{'$%.2f'|format(w.usdt + held) if w.usdt is not none else '—'}}</b></div>
-<div class="card c2">💵 تتر<b dir="ltr">{{'$%.2f'|format(w.usdt) if w.usdt is not none else '—'}}</b></div>
-<div class="card c3">🪙 ارز انتخابی<b dir="ltr">${{'%.2f'|format(held)}}</b></div>
+<div class="cards"><div class="card c1">🚀 کیف اهرم حرفه‌ای<b dir="ltr">{{'$%.3f'|format(w.ftotal) if w.ftotal is defined and w.ftotal is not none else '—'}}</b></div>
+<div class="card c2">💵 آزاد برای معامله<b dir="ltr">{{'$%.3f'|format(w.ffree) if w.ffree is defined and w.ffree is not none else '—'}}</b></div>
+<div class="card c3">📈 سود/زیان باز<b dir="ltr">{{'%+.3f $'|format(w.fpnl) if w.fpnl is defined and w.fpnl is not none else '—'}}</b></div>
 <div class="card c4">📊 سود/زیان بسته‌شده (بدون کارمزد)<b dir="ltr">{{'%+.2f'|format(real.trades|selectattr('pnl')|sum(attribute='pnl'))}}</b></div></div>
-<p dir="auto">ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> · موجودی: {{w.time or 'هنوز خوانده نشده'}} <span class="r">{{w.error}} {{real.error}}</span></p>
+<p dir="auto">ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> · موجودی: {{w.time or 'هنوز خوانده نشده'}} <span class="r">{{w.error}} {{w.ferror}} {{real.error}}</span></p>
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
 {% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
 <section id="paper"><h3>📝 معامله کاغذی</h3>
@@ -390,6 +389,8 @@ input[type=number]{width:90px;padding:8px;border-radius:8px;border:0}
 <div id="tf">{% for i in ['1m','5m','15m','1h','4h','1d','1w','1M'] %}<button data-i="{{i}}">{{i}}</button>{% endfor %}</div>
 <canvas id="cv" style="width:100%;height:340px;direction:ltr"></canvas><p id="info" dir="ltr"></p></section>
 <section id="wallet"><h3>{{t.wallet}}</h3>
+<div class="pos"><b>👛 کیف پول اصلی</b> <small>{{wallet.time}}</small><div class="row"><span>USDT</span><b dir="ltr">{{'%g'|format(wallet.usdt) if wallet.usdt is not none else '—'}}</b></div>
+<div class="row"><span>{{all_coins[real.coin].symbol}}</span><b dir="ltr">{{'%g'|format(wallet.coin)}}</b></div><small>برای دیدن همه ارزها «بررسی اتصال» را بزنید.</small></div>
 <form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><b>{{t.connection}}</b><br>
 <button name="do" value="ex_check">{{t.check}}</button>
 {% if account.error %}<p class="r" dir="auto">🔴 {{account.error}} · {{account.time}}</p>{% endif %}

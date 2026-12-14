@@ -41,16 +41,25 @@ class Live:
         self.notify('REAL: ' + text)
 
     def call(self, method, path, signed=True, **params):
-        headers = {}
-        if signed:
-            key, secret = self.keys()
-            params['timestamp'] = int(time.time() * 1000)
-            params['signature'] = hmac.new(secret.encode(), urlencode(params).encode(), hashlib.sha256).hexdigest()
-            headers['X-MBX-APIKEY'] = key
-        where = 'data' if method == 'POST' else 'params'
-        r = requests.request(method, BASE + path, headers=headers, timeout=10, **{where: params})
-        if not r.ok:
-            raise RuntimeError(f'HTTP {r.status_code} {r.text[:100]}')
+        def send(params):
+            headers = {}
+            if signed:
+                key, secret = self.keys()
+                params = dict(params, timestamp=int(time.time() * 1000))
+                params['signature'] = hmac.new(secret.encode(), urlencode(params).encode(), hashlib.sha256).hexdigest()
+                headers['X-MBX-APIKEY'] = key
+            where = 'data' if method == 'POST' else 'params'
+            return requests.request(method, BASE + path, headers=headers, timeout=10, **{where: params})
+
+        r = send(params)
+        symbol = params.get('symbol', '')
+        if not r.ok and 'Invalid symbol' in r.text and '/fapi/' in path and symbol:
+            # a rejected request did nothing, so it is safe to resend with Tabdeal's other symbol field
+            other = dict(params, tabdealSymbol=symbol.replace('_', '')[:-4] + '_USDT')
+            del other['symbol']
+            r = send(other)
+        if not r.ok:  # the path and symbol say which request failed
+            raise RuntimeError(f'{method} {path} {symbol}: HTTP {r.status_code} {r.text[:80]}')
         return r.json()
 
     def market(self):
@@ -85,6 +94,35 @@ class Live:
                                time=time.strftime('%H:%M:%S') + ' UTC', error='')
         except Exception as e:
             self.wallet['error'] = str(e)[:120]
+        try:
+            total, free, pnl = self.futures_balance()
+            self.wallet.update(ftotal=total, ffree=free, fpnl=pnl, ferror='')
+        except Exception as e:
+            self.wallet.update(ftotal=None, ffree=None, fpnl=None, ferror=str(e)[:150])
+
+    def futures_balance(self):
+        """USDT in the pro leverage wallet: (total, free, open P/L). Read-only; the response shape is not confirmed."""
+        error = None
+        for path in ('/r/fapi/v1/balance', '/r/fapi/v2/balance', '/r/fapi/v1/account'):
+            try:
+                data = self.call('GET', path)
+                rows = data if isinstance(data, list) else data.get('assets') or data.get('balances') or [data]
+                row = next((x for x in rows if x.get('asset', 'USDT') == 'USDT'), {})
+
+                def pick(*names):
+                    return next((float(row[n]) for n in names if row.get(n) is not None), None)
+
+                total = pick('balance', 'walletBalance', 'totalWalletBalance')
+                free = pick('availableBalance', 'free', 'maxWithdrawAmount')
+                if total is None and free is None:
+                    if rows:
+                        raise RuntimeError(f'{path}: unknown fields {list(row)[:6]}')
+                    total = free = 0.0  # empty wallet
+                return (free if total is None else total, total if free is None else free,
+                        pick('crossUnPnl', 'unrealizedProfit', 'totalUnrealizedProfit') or 0.0)
+            except Exception as e:
+                error = e
+        raise error
 
     def free_usdt(self):
         return self.balances().get('USDT', (0.0, 0.0))[0]
@@ -141,6 +179,7 @@ class Live:
         price = self.bot.last_prices.get(self.s['coin'])
         if not price:
             raise RuntimeError('price not loaded yet, try again in a minute')
+        symbol = self.futures_symbol(symbol)  # fails at switch-on, not at the first signal
         qty = self.floor(self.s['budget'] * self.s['lev'] / price, step)
         if not float(qty) or float(qty) * price < minimum:
             raise RuntimeError(f'exchange minimum: {max(minimum, float(step) * price) / self.s["lev"]:.4g} USDT margin at {self.s["lev"]}x')
@@ -150,7 +189,6 @@ class Live:
         symbol, qty = self.check_order_size()
         _, _, tick, _ = self.futures_market()
         lev, price = self.s['lev'], self.bot.last_prices[self.s['coin']]
-        symbol = self.futures_symbol(symbol)
         if self.position(symbol):
             raise RuntimeError('a position is already open on this market')
         self.call('POST', '/fapi/v1/leverage', symbol=symbol, leverage=lev)
@@ -165,7 +203,8 @@ class Live:
                 break
             time.sleep(1)
         else:
-            raise RuntimeError('order sent but no position found')
+            self.call('DELETE', '/fapi/v1/position', symbol=symbol)  # close anything we cannot see
+            raise RuntimeError('order sent but no position found; close request sent')
         try:
             entry = float(found.get('entryPrice') or order.get('avgPrice') or 0) or price
             # the stop must trigger well before liquidation (about 100/lev percent away)
@@ -239,7 +278,14 @@ class Live:
 
     def check_tradable(self):
         if self.s['lev'] > 1:
-            return self.check_order_size()
+            size = self.check_order_size()
+            try:
+                free = self.futures_balance()[1]
+            except Exception:
+                return size  # balance unreadable: the exchange still rejects an order it cannot cover
+            if free < self.s['budget']:
+                raise RuntimeError(f'کیف اهرم حرفه‌ای {free:g} تتر دارد؛ از کیف اصلی منتقل کنید یا مبلغ را کم کنید')
+            return size
         need = self.spot_minimum(self.market()[3])
         if self.amount() < need:
             raise RuntimeError(f'exchange minimum: need about {need:g} USDT')
