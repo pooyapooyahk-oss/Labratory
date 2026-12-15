@@ -161,10 +161,19 @@ class PaperTrader:
             return float(self.MAKER_FEE_PCT)
         return float(self.TRADE_FEE_PCT)
 
+    observed_fee_pct = 0.0  # real per-side fee measured from the exchange wallet after real closes (set by live.py)
+
+    def decision_fee(self, kind):
+        """Fee used for DECISIONS (profit gate, take-profit): never lower than the fee really paid on the exchange."""
+        rate = self.fee_rate(kind)
+        if self.observed_fee_pct and not (self.maker_mode and kind in ('entry', 'tp')):
+            rate = max(rate, float(self.observed_fee_pct))
+        return rate
+
     def fee_buffer(self, exit_kind='sl'):
         """Price move (fraction of entry) that pays entry fee + exit fee + slippage, from the CURRENT fee settings."""
         return max(self.FEE_BUFFER_PCT,
-                   self.fee_rate('entry') + self.fee_rate(exit_kind) + self.SLIPPAGE_PCT)
+                   self.decision_fee('entry') + self.decision_fee(exit_kind) + self.SLIPPAGE_PCT)
 
     def exit_price_now(self, coin, price):
         """Price a market close would really get: bid when closing a long, ask when closing a short."""

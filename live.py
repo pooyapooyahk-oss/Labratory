@@ -24,6 +24,10 @@ class Live:
                 old['budget'] = 0.0  # 0 = all free USDT
             self.s.update(old)
         self.s.setdefault('trades', [])
+        try:
+            bot.observed_fee_pct = float(self.s.get('fee_seen') or 0)
+        except (TypeError, ValueError):
+            pass
         self.s['trades'] = list(self.s.get('trades') or [])[:10]
         self.wallet = dict(usdt=None, coin=0.0, time='', error='')
         self.checked = 0
@@ -192,7 +196,7 @@ class Live:
                     side = float(pos.get('side') or 1)
                     if px and entry and qty:
                         gross = side * (float(px) - entry) * qty
-                        fee = self.bot.fee_rate('sl')
+                        fee = self.bot.decision_fee('sl')
                         computed = gross - entry * qty * fee - float(px) * qty * fee
                         if pnl is None or abs(float(pnl or 0)) < 1e-12:
                             pnl = computed
@@ -236,7 +240,7 @@ class Live:
         free = self.free_usdt()
         return min(self.s['budget'] or free * 0.995, free * 0.995)  # small margin for price movement
 
-    def _record_trade(self, p, exit_price, qty, why, pnl=None):
+    def _record_trade(self, p, exit_price, qty, why, pnl=None, pnl_is_net=False):
         """Append one closed trade (max 10), notify Telegram with full details."""
         if not p:
             return
@@ -254,15 +258,26 @@ class Live:
             exit_price = float(exit_price) if exit_price is not None else None
         except (TypeError, ValueError):
             exit_price = None
-        if pnl is None and exit_price is not None and entry and qty:
-            pnl = side * (exit_price - entry) * qty
+        gross = side * (exit_price - entry) * qty if (exit_price is not None and entry and qty) else None
+        if pnl is None:
+            pnl = gross
         fee_est = None
         try:
-            fee_pct = self.bot.fee_rate('sl')
-            if entry and qty:
-                fee_est = (entry + float(exit_price if exit_price is not None else entry)) * qty * fee_pct
-                if pnl is not None:
-                    pnl = pnl - fee_est
+            if pnl_is_net and pnl is not None:
+                # pnl is the REAL wallet change (already after every fee); fees = gross - net
+                if gross is not None:
+                    fee_est = max(gross - pnl, 0.0)
+                    rate = fee_est / ((entry + exit_price) * qty)
+                    if 0.0002 <= rate <= 0.002:  # plausible per-side fee: remember it for the profit gate
+                        old = float(self.s.get('fee_seen') or 0)
+                        self.s['fee_seen'] = rate if not old else old * 0.7 + rate * 0.3
+                        self.bot.observed_fee_pct = self.s['fee_seen']
+            else:
+                fee_pct = self.bot.decision_fee('sl')
+                if entry and qty:
+                    fee_est = (entry + float(exit_price if exit_price is not None else entry)) * qty * fee_pct
+                    if pnl is not None:
+                        pnl = pnl - fee_est
         except Exception:
             pass
         trade = dict(
@@ -290,7 +305,7 @@ class Live:
         msg = (
             f"REAL close {trade['symbol']} {trade['side']} {lev:g}x\n"
             f"qty {qty:g} · entry {entry:.6g} → {exit_txt}\n"
-            f"net {pnl_txt} · held {held_txt}\n"
+            f"net {pnl_txt} {'(real wallet change)' if pnl_is_net else '(estimate)'} · held {held_txt}\n"
             f"{why}"
         )
         self.say(msg)
@@ -393,7 +408,11 @@ class Live:
             raise RuntimeError('a position is already open on this market')
         self.call('POST', '/fapi/v1/leverage', symbol=symbol, leverage=lev)
         cid = f'pt{int(time.time())}'
-        self.s.update(last=time.time(), pos={'symbol': symbol, 'cid': cid, 'ready': False, 'lev': lev, 'side': side, 'opened': time.time()})
+        try:
+            bal0 = self.futures_balance()[0]  # real wallet before the trade: the true P/L is after - before
+        except Exception:
+            bal0 = None
+        self.s.update(last=time.time(), pos={'symbol': symbol, 'cid': cid, 'ready': False, 'lev': lev, 'side': side, 'opened': time.time(), 'bal0': bal0})
         self.save()  # recorded before sending, so a crash is noticed
         try:
             order = self.call('POST', '/fapi/v1/order', symbol=symbol, side='BUY' if side > 0 else 'SELL', type='MARKET',
@@ -487,7 +506,19 @@ class Live:
                 exit_px = bid if int(p.get('side') or 1) > 0 else ask
         except Exception:
             pass
-        self._record_trade(p, exit_px, p.get('qty'), why)
+        real = None
+        bal0 = p.get('bal0')
+        if bal0 is not None:
+            try:
+                time.sleep(2)  # let the exchange settle the close and the fees
+                bal1 = self.futures_balance()[0]
+                real = float(bal1) - float(bal0)
+                margin = float(p.get('entry') or 0) * float(str(p.get('qty') or 0).lstrip('-')) / max(float(p.get('lev') or 1), 1.0)
+                if margin and abs(real) > margin * 2:  # a deposit/withdrawal/transfer happened meanwhile, not a trade result
+                    real = None
+            except Exception:
+                real = None
+        self._record_trade(p, exit_px, p.get('qty'), why, pnl=real, pnl_is_net=real is not None)
 
     def configure(self, coin, budget, stop, tp, lev=1, short=False):
         try:
