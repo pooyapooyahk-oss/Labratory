@@ -485,7 +485,7 @@ class Live:
             return None
         bid, ask = bot.book(coin, price)
         real_px = bid if d > 0 else ask  # what a market close would really get
-        if d * (real_px - entry) < entry * bot.fee_buffer():  # indicator exits only when already in profit AFTER real fees
+        if d * (real_px - entry) < entry * bot.EXIT_PROFIT_MULT * bot.fee_buffer():  # indicator exits only when already in profit AFTER real fees
             return None
         if (rsi >= bot.RSI_EXIT) if d > 0 else (rsi <= 100 - bot.RSI_EXIT):
             return 'RSI exit in profit'

@@ -48,8 +48,9 @@ class PaperTrader:
     MIN_SPEND_USD = 2.0  # Ignore dust entries
     SHORTS_ENABLED = False  # master switch: False = LONG only, no short is ever opened (paper or real), whatever the toggles say
     MOMENTUM_SHORT = True  # also SHORT a breakdown in a 15m downtrend (not only an overbought bounce)
-    RSI_EXIT = 70  # optional exit only when already in profit
-    RSI_MACD_EXIT_MIN = 50  # MACD exit only if RSI recovered and trade is green
+    RSI_EXIT = 80  # RSI exit (long >= 80, short <= 20), only when already in profit (was 70: exited too early)
+    RSI_MACD_EXIT_MIN = 60  # MACD exit only if RSI is also stretched (long >= 60, short <= 40) and the trade is green (was 50)
+    EXIT_PROFIT_MULT = 2.0  # RSI/MACD exits need a price move of EXIT_PROFIT_MULT x (fees + slippage), so the exit leaves real net profit
     BREAKEVEN_R = 1.0  # after +1R favorable move, stop at least at entry
     TP_R = 2.0  # take-profit at +2R from entry (R = entry - stop distance)
     # Round-trip fee buffer: do not call a trade "in profit" until price clears fees
@@ -682,7 +683,7 @@ class PaperTrader:
                 d, entry = self.side[coin], float(self.buy_price[coin])
                 self.track_best(coin, price)
                 reason = self.price_exit(coin, price)
-                in_profit = d * (self.exit_price_now(coin, price) - entry) >= entry * self.fee_buffer(
+                in_profit = d * (self.exit_price_now(coin, price) - entry) >= entry * self.EXIT_PROFIT_MULT * self.fee_buffer(
                     'tp' if self.maker_mode else 'sl')
                 # Indicator exits only when already in profit (mirrored for shorts)
                 if not reason and in_profit:
