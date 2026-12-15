@@ -282,7 +282,7 @@ class Live:
         )
         self.s['trades'] = [trade] + list(self.s.get('trades') or [])[:9]
         self.s['pos'], self.checked = None, 0
-        self.s['on'] = False
+        # the bot stays ON after a close and looks for the next signal (stop it with the emergency/stop button)
         self.save()  # persist before notify so a crash does not lose the close
         held_txt = f'{held // 60}m' if held is not None else '—'
         pnl_txt = f'{pnl:+.3f} $' if pnl is not None else '?'
@@ -578,7 +578,7 @@ class Live:
         if not all(self.keys()):
             gates.append('کلید API تبدیل ثبت نشده')
         if not s['on']:
-            gates.append('ربات خاموش است (بعد از هر بسته‌شدن معامله خودکار خاموش می‌شود؛ دوباره «روشن کردن» بزن)')
+            gates.append('ربات خاموش است (دستی متوقف شده یا خطا داده؛ «روشن کردن» بزن)')
         if s['pos']:
             gates.append('یک پوزیشن باز است؛ تا بسته نشود وارد معامله جدید نمی‌شود')
         if s['error']:
