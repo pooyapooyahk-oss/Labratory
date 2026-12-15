@@ -423,7 +423,7 @@ class Live:
             # the stop must trigger well before liquidation (about 100/lev percent away)
             dist = self.bot.stop_distance_fraction(lev)  # same rule as the paper bot; always before liquidation
             stop = self.floor(entry * (1 - side * dist), tick)  # short: stop above entry
-            tp = self.floor(entry * (1 + side * (self.bot.TP_R * dist + self.bot.FEE_BUFFER_PCT)), tick)  # short: below entry
+            tp = self.floor(entry * (1 + side * (self.bot.TP_R * dist + self.bot.fee_buffer('sl'))), tick)  # short: below entry
             self.s['pos'].update(id=found['id'], qty=str(found['positionAmt']).lstrip('-'), entry=entry, stop=stop, tp=tp)
             self.save()
             self.call('POST', '/fapi/v1/positionSlTp', positionId=found['id'], symbol=symbol,
@@ -448,7 +448,7 @@ class Live:
         best = max(best, price) if d > 0 else min(best, price)
         p['best'] = best
         if not p.get('be') and d * (best - entry) >= bot.BREAKEVEN_R * risk:
-            new_stop = entry * (1 + d * bot.FEE_BUFFER_PCT * 0.5)
+            new_stop = entry * (1 + d * bot.fee_buffer() * 0.5)
             p['stop'], p['be'] = new_stop, True  # the software stop in step() now protects it even if the exchange refuses
             try:
                 _, _, tick, _ = self.futures_market()
@@ -464,7 +464,9 @@ class Live:
         rsi, (macd, sig) = bot.calculate_rsi(hist), bot.calculate_macd(hist)
         if rsi is None or macd is None or sig is None:
             return None
-        if d * (price - entry) < entry * bot.FEE_BUFFER_PCT:  # indicator exits only when already in profit
+        bid, ask = bot.book(coin, price)
+        real_px = bid if d > 0 else ask  # what a market close would really get
+        if d * (real_px - entry) < entry * bot.fee_buffer():  # indicator exits only when already in profit AFTER real fees
             return None
         if (rsi >= bot.RSI_EXIT) if d > 0 else (rsi <= 100 - bot.RSI_EXIT):
             return 'RSI exit in profit'
@@ -480,6 +482,9 @@ class Live:
             sym = str(p.get('symbol') or '').replace('_', '')
             coin = next((c for c, i in self.bot.COINS.items() if i['symbol'] + 'USDT' == sym), self.s.get('coin'))
             exit_px = self.bot.last_prices.get(coin)
+            if exit_px:  # a market close really fills at the bid (closing a long) or the ask (closing a short)
+                bid, ask = self.bot.book(coin, exit_px)
+                exit_px = bid if int(p.get('side') or 1) > 0 else ask
         except Exception:
             pass
         self._record_trade(p, exit_px, p.get('qty'), why)

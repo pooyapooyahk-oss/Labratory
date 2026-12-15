@@ -25,7 +25,7 @@ class PaperTrader:
     }
     USD_IRT_RATE = 270000.0  # Fallback IRT per USD; Tabdeal USDT/IRT rate is preferred.
     LEVERAGE = 3.0
-    TRADE_FEE_PCT = 0.0005  # taker fee (market orders, stop-loss)
+    TRADE_FEE_PCT = 0.001  # taker fee (market orders, stop-loss); Tabdeal really charges ~0.1% per side
     MAKER_FEE_PCT = 0.0002  # maker fee (resting limit orders); used only while maker mode is on
     FX_MAX_STEP = 0.02  # USDT/IRT cannot move more than 2% between two polls unless the move repeats
     PRICE_MAX_STEP = 0.04  # a coin cannot move more than 4% between two polls unless the move repeats
@@ -52,7 +52,8 @@ class PaperTrader:
     BREAKEVEN_R = 1.0  # after +1R favorable move, stop at least at entry
     TP_R = 2.0  # take-profit at +2R from entry (R = entry - stop distance)
     # Round-trip fee buffer: do not call a trade "in profit" until price clears fees
-    FEE_BUFFER_PCT = 0.0015  # ~0.15% price move covers entry+exit fees at typical sizes
+    FEE_BUFFER_PCT = 0.0015  # minimum buffer only; the real buffer is fee_buffer() = entry fee + exit fee + slippage
+    SLIPPAGE_PCT = 0.0005  # extra price margin so 'in profit' is still in profit after a real market fill
     STATE_FILE = os.path.join(os.environ.get('DATA_DIR') or os.path.dirname(os.path.abspath(__file__)), 'portfolio_state.json')
     MIN_REQUIRED_FOR_MACD = 34  # MACD (12, 26, 9) warm-up samples
     HISTORY_LIMIT = 200  # Retain enough samples for stable RSI and MACD
@@ -158,6 +159,16 @@ class PaperTrader:
         if self.maker_mode and kind in ('entry', 'tp'):
             return float(self.MAKER_FEE_PCT)
         return float(self.TRADE_FEE_PCT)
+
+    def fee_buffer(self, exit_kind='sl'):
+        """Price move (fraction of entry) that pays entry fee + exit fee + slippage, from the CURRENT fee settings."""
+        return max(self.FEE_BUFFER_PCT,
+                   self.fee_rate('entry') + self.fee_rate(exit_kind) + self.SLIPPAGE_PCT)
+
+    def exit_price_now(self, coin, price):
+        """Price a market close would really get: bid when closing a long, ask when closing a short."""
+        bid, ask = self.book(coin, price)
+        return bid if self.side.get(coin, 1) > 0 else ask
 
     def book(self, coin, price):
         """(best bid, best ask) of the last fetch; the mid price on both sides if unknown."""
@@ -579,7 +590,7 @@ class PaperTrader:
         risk = self.risk_per_unit(coin)
         if entry <= 0 or risk <= 0:
             return None
-        return entry + self.side[coin] * (self.TP_R * risk + entry * self.FEE_BUFFER_PCT)
+        return entry + self.side[coin] * (self.TP_R * risk + entry * self.fee_buffer('tp'))
 
     def effective_stop_price(self, coin):
         """Initial stop from entry/leverage, moved to breakeven after +BREAKEVEN_R of risk."""
@@ -590,7 +601,7 @@ class PaperTrader:
         risk = self.risk_per_unit(coin)
         best = float(self.highest_price.get(coin) or entry)  # lowest price for shorts
         if risk > 0 and d * (best - entry) >= self.BREAKEVEN_R * risk:
-            return entry * (1.0 + d * self.FEE_BUFFER_PCT * 0.5)
+            return entry * (1.0 + d * self.fee_buffer() * 0.5)
         return entry - d * risk
 
     def track_best(self, coin, price):
@@ -602,7 +613,7 @@ class PaperTrader:
         d, entry = self.side[coin], float(self.buy_price[coin])
         stop, tp = self.effective_stop_price(coin), self.take_profit_price(coin)
         if stop is not None and d * (price - stop) <= 0:
-            if d * (stop - entry) >= entry * self.FEE_BUFFER_PCT * 0.25:
+            if d * (stop - entry) >= entry * self.fee_buffer() * 0.25:
                 return 'Breakeven stop (protected after +1R run)'
             return f'Stop loss ({self.stop_distance_fraction(self.position_leverage[coin]):.2%} from entry)'
         seen = price
@@ -661,7 +672,8 @@ class PaperTrader:
                 d, entry = self.side[coin], float(self.buy_price[coin])
                 self.track_best(coin, price)
                 reason = self.price_exit(coin, price)
-                in_profit = d * (price - entry) >= entry * self.FEE_BUFFER_PCT
+                in_profit = d * (self.exit_price_now(coin, price) - entry) >= entry * self.fee_buffer(
+                    'tp' if self.maker_mode else 'sl')
                 # Indicator exits only when already in profit (mirrored for shorts)
                 if not reason and in_profit:
                     if (rsi >= self.RSI_EXIT) if d > 0 else (rsi <= 100 - self.RSI_EXIT):
