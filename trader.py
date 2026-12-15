@@ -46,6 +46,7 @@ class PaperTrader:
     BASE_ALLOCATION_PCT = ALLOCATION_PCT  # Fraction of available cash budgeted per entry (tune 0.50-0.95).
     MIN_CASH_BUFFER_PCT = 0.05  # Keep at least 5% of available cash uncommitted for costs/slippage.
     MIN_SPEND_USD = 2.0  # Ignore dust entries
+    SHORTS_ENABLED = False  # master switch: False = LONG only, no short is ever opened (paper or real), whatever the toggles say
     MOMENTUM_SHORT = True  # also SHORT a breakdown in a 15m downtrend (not only an overbought bounce)
     RSI_EXIT = 70  # optional exit only when already in profit
     RSI_MACD_EXIT_MIN = 50  # MACD exit only if RSI recovered and trade is green
@@ -693,7 +694,7 @@ class PaperTrader:
                 signal = -1  # breakdown: price under the lowest close of the last 10 candles while the trend is down
             if quantity > 0 and signal != self.side[coin]:
                 signal = 0  # never add against an open position
-            if signal < 0 and not self.allow_short:
+            if signal < 0 and (not self.SHORTS_ENABLED or not self.allow_short):
                 signal = 0
             if signal != self.trend(coin):
                 signal = 0  # only LONG in a 15m uptrend, only SHORT in a 15m downtrend

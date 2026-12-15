@@ -553,7 +553,7 @@ class Live:
     def signals(self):
         """(coin, side) with a signal right now, most extreme RSI first. side 1 = long, -1 = short (futures only)."""
         found = []
-        shorts = self.s.get('short') and self.s['lev'] > 1
+        shorts = self.bot.SHORTS_ENABLED and self.s.get('short') and self.s['lev'] > 1
         for coin in (self.bot.COINS if self.s['auto'] else [self.s['coin']]):
             price, hist = self.bot.last_prices.get(coin), self.bot.history.get(coin)
             if not price or not hist:
@@ -586,7 +586,7 @@ class Live:
         wait = 900 - (now - (s.get('last') or 0))
         if wait > 0:
             gates.append(f'فاصلهٔ اجباری بین ورودها: {int(wait // 60)}:{int(wait % 60):02d} دیگر مانده')
-        shorts = bool(s.get('short')) and s['lev'] > 1
+        shorts = self.bot.SHORTS_ENABLED and bool(s.get('short')) and s['lev'] > 1
         if not shorts:
             gates.append('شورت غیرفعال است (باید «شورت» روشن و اهرم بیشتر از ۱ باشد)')
         lines = []
