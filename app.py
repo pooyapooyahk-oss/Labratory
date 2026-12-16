@@ -9,6 +9,7 @@ import candles as sources
 from trader import PaperTrader
 from exchange import read_account
 from live import Live
+import backtest
 
 PASSWORD = os.environ.get('APP_PASSWORD', '')
 BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
@@ -350,7 +351,7 @@ button:active::after{background-size:300% 300%;opacity:1;transition:0s}
 nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-4px);background:#ffffff14}
 </style>
 <header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">آزمایشگاه کریپتو پویا</h3></header>
-<nav id="nav"><a href="#home">🔴 داشبورد واقعی</a><b>📝 کاغذی:</b><a href="#paper">داشبورد کاغذی</a>{% for k in ['positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}</nav>
+<nav id="nav"><a href="#home">🔴 داشبورد واقعی</a><b>📝 کاغذی:</b><a href="#paper">داشبورد کاغذی</a>{% for k in ['positions','chart','history','wallet','settings'] %}<a href="#{{k}}">{{t[k]}}</a>{% endfor %}<a href="#backtest">بکتست</a></nav>
 <p><small dir="auto">{{status}}</small></p>
 {% if withdraw %}<div class="pos">💸 <b>{{t.wd_on_title}}</b><div class="row"><span>{{t.positions}}</span><b dir="ltr">{{opens|length}}</b></div>
 <div class="row"><span>{{t.cash}}</span><b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
@@ -490,6 +491,12 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <div class="row"><span>{{t.m_exit}}</span><b dir="ltr">{{mstats.exit_filled}} / {{mstats.exit_filled + mstats.exit_expired}}</b></div>
 {% for p in pend %}<div dir="ltr"><small>⏳ {{p.kind}} {{p.side}} {{p.symbol}} · limit {{'%.6g'|format(p.limit)}}</small></div>{% endfor %}</div>{% endif %}
 </section>
+<section id="backtest"><h3>بکتست (فیوچرز)</h3>
+<select id="bc">{% for c in ['BTC','ETH','SOL','XRP','BNB','TRX','DOGE','AVAX','NEAR','ADA'] %}<option>{{c}}</option>{% endfor %}</select>
+<select id="bd"><option value="3">۳ روز</option><option value="7" selected>۷ روز</option><option value="14">۱۴ روز</option></select>
+<select id="bl">{% for n in [1,2,3,5,10] %}<option value="{{n}}">اهرم {{n}}</option>{% endfor %}</select>
+<label><input type="checkbox" id="bs"> با شورت</label> <button id="bgo">اجرا</button>
+<p id="bout"></p><p>سود و ضرر، درصدِ مارجین هر معامله و بعد از کارمزد است. هزینه‌ی تأمین مالی و لیکویید شدن دقیق حساب نشده. نتیجه‌ی گذشته تضمین آینده نیست.</p></section>
 <section id="settings"><h3>{{t.settings}}</h3>
 {% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}
 <h3>🔴 ربات واقعی (پول واقعی) <small>نسخه ۱۰</small></h3>{% if real.listed %}<div class="pos">ارزهای دارای اهرم حرفه‌ای: <b dir="ltr">{{real.listed|join(' · ')}}</b></div>{% endif %}
@@ -526,6 +533,10 @@ document.querySelectorAll('section').forEach(e=>e.classList.toggle('on',e.id===k
 nav.querySelectorAll('a').forEach(a=>a.classList.toggle('on',a.hash==='#'+k));nav.classList.remove('on');
 document.querySelectorAll('#bar a').forEach(a=>a.classList.toggle('on',a.hash==='#'+k));if(k==='chart')load()}
 const $=i=>document.getElementById(i);let tf='15m';
+$('bgo').onclick=async()=>{const o=$('bout');$('bgo').disabled=true;o.textContent='در حال محاسبه…';
+try{const r=await fetch('/backtest?coin='+$('bc').value+'&days='+$('bd').value+'&lev='+$('bl').value+'&short='+($('bs').checked?1:0));
+const d=await r.json();o.textContent=d.error||('معاملات: '+d.count+' | برنده: '+d.wins+' | جمع: '+d.total+'% | میانگین: '+d.avg+'% | بیشترین افت: '+d.drop+'%')}
+catch(e){o.textContent='خطا: '+e}$('bgo').disabled=false};
 try{tf=localStorage.tf||tf;$('coin').value=localStorage.coin||'BTC'}catch(e){}
 async function load(){const c=$('coin').value,i=tf;
 document.querySelectorAll('#tf button').forEach(b=>b.classList.toggle('on',b.dataset.i===i));
@@ -549,7 +560,7 @@ document.querySelectorAll('#tf button').forEach(b=>b.onclick=()=>{tf=b.dataset.i
 document.getElementById('menu').onclick=e=>{e.stopPropagation();nav.classList.toggle('on')};
 document.onclick=e=>{if(!nav.contains(e.target))nav.classList.remove('on')};
 onhashchange=show;show();
-setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&location.hash!=='#chart'&&!document.querySelector('details[open]'))location.reload();if(location.hash==='#chart')load()},10000)</script></html>'''
+setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&location.hash!=='#chart'&&location.hash!=='#backtest'&&!document.querySelector('details[open]'))location.reload();if(location.hash==='#chart')load()},10000)</script></html>'''
 
 
 TEXT = {
@@ -826,6 +837,20 @@ def action():
         account.update(data=data, error=error, time=datetime.now(TEHRAN).strftime('%H:%M:%S'))
         return redirect('/#wallet')
     return redirect('/#paper')
+
+
+@app.get('/backtest')
+def run_backtest():
+    a = request.args
+    coin = next((k for k, v in bot.COINS.items() if v['symbol'] == a.get('coin')), None)
+    days, lev = a.get('days', 0, int), a.get('lev', 0, int)
+    if not coin or days not in (3, 7, 14) or lev not in (1, 2, 3, 5, 10):
+        abort(400)
+    try:
+        rows = backtest.fetch(a['coin'], days)
+        return backtest.run(bot, coin, rows, lev, a.get('short') == '1' and lev > 1)
+    except RuntimeError as e:
+        return {'error': str(e)}
 
 
 @app.get('/candles')
