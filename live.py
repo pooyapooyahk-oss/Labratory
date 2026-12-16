@@ -176,6 +176,10 @@ class Live:
 
     def refresh(self):
         """Balances for the dashboard, at most once a minute."""
+        with self.lock:
+            self._refresh()
+
+    def _refresh(self):
         if time.time() - self.checked < 60 or not all(self.keys()):
             return
         self.checked = time.time()
@@ -481,10 +485,8 @@ class Live:
                 break
             time.sleep(1)
         else:
-            try:
-                self.call('DELETE', '/fapi/v1/position', symbol=symbol)
-            except Exception:
-                pass
+            # if this close fails, the error leaves pos tracked and step() halts
+            self.call('DELETE', '/fapi/v1/position', symbol=symbol)
             self.s['pos'] = None
             self.save()
             raise RuntimeError('سفارش ارسال شد ولی پوزیشن پیدا نشد')
@@ -499,7 +501,10 @@ class Live:
             self.call('POST', '/fapi/v1/positionSlTp', positionId=found['id'], symbol=symbol,
                       slPrice=stop, tpPrice=tp, workingType='MARK_PRICE')
         except Exception as e:
-            self.call('DELETE', '/fapi/v1/position', symbol=symbol)  # never leave it unprotected
+            try:
+                self.call('DELETE', '/fapi/v1/position', symbol=symbol)  # never leave it unprotected
+            except Exception as close_error:
+                raise RuntimeError(f'POSITION MAY BE OPEN WITHOUT STOP: {close_error}') from e
             self.s['pos'] = None
             self.s.update(on=False, error=f'SL/TP failed, position closed: {e}'[:150])
             return self.say(self.s['error'])
@@ -744,9 +749,14 @@ class Live:
         tp = self.floor(entry * (1 + self.s['tp'] / 100), tick)
         self.s['pos'].update(qty=qty, entry=entry, stop=stop, limit=limit, tp=tp)
         self.save()
-        self.call('POST', '/api/v1/order/oco', symbol=symbol, side='SELL', quantity=qty, price=tp, stopPrice=stop,
-                  stopLimitPrice=limit, listClientOrderId=cid + 'o', limitClientOrderId=cid + 't',
-                  stopClientOrderId=cid + 's')
+        try:
+            self.call('POST', '/api/v1/order/oco', symbol=symbol, side='SELL', quantity=qty, price=tp, stopPrice=stop,
+                      stopLimitPrice=limit, listClientOrderId=cid + 'o', limitClientOrderId=cid + 't',
+                      stopClientOrderId=cid + 's')
+        except Exception as e:
+            self.close('protective order refused')  # if the sell also fails, pos stays and step() halts
+            self.s.update(on=False, error=f'OCO failed, coin sold: {e}'[:150])
+            return self.say(self.s['error'])
         self.s['pos']['ready'], self.checked = True, 0
         self.say(f'BUY {qty} {symbol} @ {entry:g} | stop {stop} | tp {tp}')
 
@@ -755,13 +765,14 @@ class Live:
         if not p:
             return
         if float(p.get('lev') or 1) > 1:
-            err = None
             try:
                 self.call('DELETE', '/fapi/v1/position', symbol=p['symbol'])
             except Exception as e:
-                err = e
-            # Always record locally even if the exchange call failed (may already be closed)
-            self.futures_closed(why if not err else f'{why} ({err})')
+                # accept the failure only if the exchange confirms nothing is open
+                if self.position(p['symbol']):
+                    raise
+                why = f'{why} ({e})'
+            self.futures_closed(why)
             return
         try:
             self.call('DELETE', '/api/v1/orderList', symbol=p['symbol'], listClientOrderId=p['cid'] + 'o')
@@ -775,7 +786,7 @@ class Live:
             self.s['on'] = False
             self.save()
             p = self.s['pos']
-            if p and p['ready']:
+            if p and (p['ready'] or p.get('lev', 1) > 1 or p.get('qty')):
                 try:
                     self.close('emergency stop')
                 except Exception as e:
