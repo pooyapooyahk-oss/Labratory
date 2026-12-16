@@ -149,7 +149,7 @@ conn = {'tabdeal': (None, '…'), 'candles': (None, '…'),
         'storage': (None, '…' if REDIS_URL else 'Upstash not set')}  # (ok, detail)
 def fetch_closes(coin):
     """1m closes for seeding RSI/MACD, from the first candle source that answers (see candles.py)."""
-    closes, _, _, error = sources.fetch(bot.COINS[coin]['symbol'], '1m', 120, min_bars=bot.MIN_REQUIRED_FOR_MACD + 5,
+    closes, _, _, error = sources.fetch(bot.COINS[coin]['symbol'], bot.CANDLE_INTERVAL, 120, min_bars=bot.MIN_REQUIRED_FOR_MACD + 5,
                                         ref_price=bot.last_prices.get(coin))
     return closes, error
 
@@ -178,7 +178,7 @@ def seed():
 
 def fetch_closed(coin):
     """Closed 1m candles only (the forming candle is dropped), for RSI/MACD."""
-    closes, _, _, _ = sources.fetch(bot.COINS[coin]['symbol'], '1m', 120, min_bars=bot.MIN_REQUIRED_FOR_MACD + 5,
+    closes, _, _, _ = sources.fetch(bot.COINS[coin]['symbol'], bot.CANDLE_INTERVAL, 120, min_bars=bot.MIN_REQUIRED_FOR_MACD + 5,
                                     closed_only=True, ref_price=bot.last_prices.get(coin))
     return coin, closes
 
@@ -562,7 +562,7 @@ def set_lang(code):
 
 
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
-REASONS_FA = [('Breakeven', 'حد ضرر سربه‌سر'), ('Stop loss', 'حد ضرر'), ('Take-profit', 'حد سود'),
+REASONS_FA = [('Trailing stop', 'حد ضرر دنبال‌شونده'), ('Breakeven', 'حد ضرر سربه‌سر'), ('Stop loss', 'حد ضرر'), ('Take-profit', 'حد سود'),
               ('15m RSI', 'خروج با RSI ۱۵ دقیقه'), ('15m MACD', 'خروج با MACD ۱۵ دقیقه'),
               ('RSI exit', 'خروج در سود با RSI'), ('MACD exit', 'خروج در سود با MACD'), ('Manual', 'بستن دستی')]
 

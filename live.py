@@ -440,10 +440,10 @@ class Live:
         try:
             entry = float(found.get('entryPrice') or order.get('avgPrice') or 0) or price
             # the stop must trigger well before liquidation (about 100/lev percent away)
-            dist = self.bot.stop_distance_fraction(lev)  # same rule as the paper bot; always before liquidation
+            dist = self.bot.dynamic_stop_distance(self.s['coin'], lev)  # per-coin volatility, never beyond the liquidation-safe maximum
             stop = self.floor(entry * (1 - side * dist), tick)  # short: stop above entry
             tp = self.floor(entry * (1 + side * (self.bot.TP_R * dist + self.bot.fee_buffer('sl'))), tick)  # short: below entry
-            self.s['pos'].update(id=found['id'], qty=str(found['positionAmt']).lstrip('-'), entry=entry, stop=stop, tp=tp)
+            self.s['pos'].update(id=found['id'], qty=str(found['positionAmt']).lstrip('-'), entry=entry, stop=stop, tp=tp, dist=dist)
             self.save()
             self.call('POST', '/fapi/v1/positionSlTp', positionId=found['id'], symbol=symbol,
                       slPrice=stop, tpPrice=tp, workingType='MARK_PRICE')
@@ -456,27 +456,30 @@ class Live:
         self.say(f'{"BUY" if side > 0 else "SHORT"} {self.s["pos"]["qty"]} {symbol} {lev}x @ {entry:g} | stop {stop} | tp {tp}')
 
     def rules_step(self, p, coin, price):
-        """Paper-bot exits for a bot-opened futures position: breakeven stop after +1R, then RSI/MACD exit once in profit.
+        """Paper-bot exits for a bot-opened futures position: trailing stop behind the best price; RSI/MACD exits only if INDICATOR_EXITS is on.
         Returns a close reason or None. Never touches positions opened by hand (p['manual'])."""
         if p.get('manual') or not price:
             return None
         bot, d = self.bot, 1 if p.get('side', 1) > 0 else -1
         entry = float(p['entry'])
-        risk = entry * bot.stop_distance_fraction(float(p['lev']))
+        risk = entry * float(p.get('dist') or bot.stop_distance_fraction(float(p['lev'])))
         best = float(p.get('best') or entry)
         best = max(best, price) if d > 0 else min(best, price)
         p['best'] = best
-        if not p.get('be') and d * (best - entry) >= bot.BREAKEVEN_R * risk:
-            new_stop = entry * (1 + d * bot.fee_buffer() * 0.5)
-            p['stop'], p['be'] = new_stop, True  # the software stop in step() now protects it even if the exchange refuses
+        new_stop = bot.trail_stop(entry, best, d, risk)
+        # move the stop only when it improves by a meaningful step (fewer exchange calls)
+        if p.get('stop') and d * (new_stop - float(p['stop'])) >= entry * 0.0015:
+            p['stop'] = new_stop
             try:
                 _, _, tick, _ = self.futures_market()
                 self.call('POST', '/fapi/v1/positionSlTp', positionId=p['id'], symbol=p['symbol'],
                           slPrice=self.floor(new_stop, tick), tpPrice=p['tp'], workingType='MARK_PRICE')
-                self.say(f'breakeven: stop moved to {new_stop:.6g} on the exchange')
+                self.say(f'trailing stop moved to {new_stop:.6g} on the exchange')
             except Exception as e:
-                self.say(f'breakeven: stop moved in the bot only (exchange refused: {str(e)[:80]})')
+                self.say(f'trailing stop moved in the bot only (exchange refused: {str(e)[:80]})')
             self.save()
+        if not bot.INDICATOR_EXITS:  # RSI/MACD exits are off
+            return None
         hist = bot.history.get(coin)
         if not hist:
             return None
@@ -594,9 +597,10 @@ class Live:
             if rsi is None or macd is None:
                 continue
             trend = self.bot.trend(coin)
-            if rsi <= 30 and macd > signal and trend == 1:
-                found.append((rsi, coin, 1))
-            elif shorts and rsi >= 70 and macd < signal and trend == -1:
+            rsi_min = self.bot.rsi_low(hist, self.bot.RSI_PERIOD, self.bot.RSI_LOOKBACK)
+            if rsi_min is not None and rsi_min <= self.bot.ENTRY_RSI and macd > signal and trend == 1:
+                found.append((rsi_min, coin, 1))
+            elif shorts and rsi >= 100 - self.bot.ENTRY_RSI and macd < signal and trend == -1:
                 found.append((100 - rsi, coin, -1))
             elif (shorts and getattr(self.bot, 'MOMENTUM_SHORT', False) and trend == -1 and macd < signal and 20 < rsi < 50
                   and len(hist) >= 10 and price < min(hist[-10:])):
@@ -635,10 +639,11 @@ class Live:
             trend = self.bot.trend(coin)
             low10 = min(hist[-10:])
             tname = {1: 'صعودی', -1: 'نزولی', 0: 'نامشخص (کندل ۱۵د کهنه یا کم)'}.get(trend, '؟')
-            facts = f'RSI {rsi:.0f} · MACD {"بالای" if macd > sig else "زیر"} سیگنال · روند {tname} · قیمت {"زیر" if price < low10 else "بالای"} کف ۱۰ کندل'
-            if rsi <= 30 and macd > sig and trend == 1:
+            facts = f'RSI {rsi:.0f} (کمینهٔ اخیر {self.bot.rsi_low(hist, self.bot.RSI_PERIOD, self.bot.RSI_LOOKBACK):.0f}) · MACD {"بالای" if macd > sig else "زیر"} سیگنال · روند {tname} · قیمت {"زیر" if price < low10 else "بالای"} کف ۱۰ کندل'
+            rsi_min = self.bot.rsi_low(hist, self.bot.RSI_PERIOD, self.bot.RSI_LOOKBACK)
+            if rsi_min is not None and rsi_min <= self.bot.ENTRY_RSI and macd > sig and trend == 1:
                 verdict = '✅ سیگنال لانگ'
-            elif rsi >= 70 and macd < sig and trend == -1:
+            elif rsi >= 100 - self.bot.ENTRY_RSI and macd < sig and trend == -1:
                 verdict = '✅ سیگنال شورت (برگشت)' if shorts else '⛔ سیگنال شورت ولی شورت غیرفعال'
             elif (getattr(self.bot, 'MOMENTUM_SHORT', False) and trend == -1 and macd < sig and 20 < rsi < 50 and price < low10):
                 verdict = '✅ سیگنال شورت (شکست)' if shorts else '⛔ سیگنال شورت ولی شورت غیرفعال'
@@ -649,7 +654,7 @@ class Live:
                     if not 20 < rsi < 50 and not rsi >= 70: miss.append('RSI بیرون محدودهٔ ۲۰ تا ۵۰')
                     if not price < low10: miss.append('قیمت هنوز زیر کف ۱۰ کندل نرفته')
                 elif trend == 1:
-                    if not rsi <= 30: miss.append('RSI هنوز ≤ ۳۰ نیست')
+                    if not (rsi_min is not None and rsi_min <= self.bot.ENTRY_RSI): miss.append(f'RSI در {self.bot.RSI_LOOKBACK} کندل اخیر به ≤ {self.bot.ENTRY_RSI} نرسیده (کمترین {rsi_min:.0f})')
                     if not macd > sig: miss.append('MACD هنوز بالای سیگنال نیست')
                 else:
                     miss.append('روند ۱۵د نامشخص است')

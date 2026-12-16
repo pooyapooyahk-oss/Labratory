@@ -48,11 +48,18 @@ class PaperTrader:
     MIN_SPEND_USD = 2.0  # Ignore dust entries
     SHORTS_ENABLED = False  # master switch: False = LONG only, no short is ever opened (paper or real), whatever the toggles say
     MOMENTUM_SHORT = True  # also SHORT a breakdown in a 15m downtrend (not only an overbought bounce)
-    RSI_EXIT = 80  # RSI exit (long >= 80, short <= 20), only when already in profit (was 70: exited too early)
+    ENTRY_RSI = 35  # LONG entry when RSI <= ENTRY_RSI (was 30: too strict); SHORT mirrored (>= 100 - ENTRY_RSI)
+    RSI_EXIT = 70  # RSI exit (long >= 70, short <= 30), only when already in profit
     RSI_MACD_EXIT_MIN = 60  # MACD exit only if RSI is also stretched (long >= 60, short <= 40) and the trade is green (was 50)
     EXIT_PROFIT_MULT = 2.0  # RSI/MACD exits need a price move of EXIT_PROFIT_MULT x (fees + slippage), so the exit leaves real net profit
     BREAKEVEN_R = 1.0  # after +1R favorable move, stop at least at entry
     TP_R = 2.0  # take-profit at +2R from entry (R = entry - stop distance)
+    INDICATOR_EXITS = False  # RSI / MACD exits are OFF: positions close by stop (fixed then trailing) or take-profit only
+    ATR_CANDLES = 48  # volatility window (closed candles of CANDLE_INTERVAL; 48 x 5m = 4h)
+    STOP_ATR_MULT = 6.0  # stop distance = STOP_ATR_MULT x the coin's mean candle-to-candle move
+    MIN_STOP_PCT = 0.006  # never tighter than 0.6% (round-trip fees are ~0.2%)
+    TRAIL_MIN_PCT = 0.004  # trailing stop sits at least 0.4% behind the best price
+    TRAIL_STOP_FRAC = 0.5  # ...or half the stop distance, whichever is larger
     # Round-trip fee buffer: do not call a trade "in profit" until price clears fees
     FEE_BUFFER_PCT = 0.0015  # minimum buffer only; the real buffer is fee_buffer() = entry fee + exit fee + slippage
     SLIPPAGE_PCT = 0.0005  # extra price margin so 'in profit' is still in profit after a real market fill
@@ -60,6 +67,8 @@ class PaperTrader:
     MIN_REQUIRED_FOR_MACD = 34  # MACD (12, 26, 9) warm-up samples
     HISTORY_LIMIT = 200  # Retain enough samples for stable RSI and MACD
     RSI_PERIOD = 14  # Standard 14-period RSI
+    RSI_LOOKBACK = 10  # LONG entry: RSI must have dipped to ENTRY_RSI or lower within the last RSI_LOOKBACK candles
+    CANDLE_INTERVAL = '5m'  # candle size used for RSI/MACD (the trend filter stays on 15m)
     KEEP_TRADES = 10  # always stay in the app (UI history)
     ARCHIVE_BATCH = 10  # oldest batch archived after limit
     HISTORY_TRADES_LIMIT = 10  # keep only the last 10 closed trades in the app
@@ -76,6 +85,27 @@ class PaperTrader:
             raise ValueError("Stop distance must be positive")
         # Floor: avoid absurdly tight stops on 50–100x that stop-hunt every tick
         return max(distance, 0.004)
+
+    def dynamic_stop_distance(self, coin, leverage):
+        """Per-coin stop distance from its own recent volatility, between MIN_STOP_PCT and the liquidation-safe maximum."""
+        cap = self.stop_distance_fraction(leverage)
+        prices = (self.history.get(coin) or [])[-(self.ATR_CANDLES + 1):]
+        if len(prices) < 15:
+            return cap
+        moves = [abs(prices[i] / prices[i - 1] - 1.0) for i in range(1, len(prices)) if prices[i - 1] > 0]
+        if not moves:
+            return cap
+        return min(cap, max(self.MIN_STOP_PCT, self.STOP_ATR_MULT * sum(moves) / len(moves)))
+
+    def trail_stop(self, entry, best, d, risk):
+        """Initial stop until the price has run far enough to cover fees plus the trailing distance; after that the stop
+        follows the best price at the trailing distance, so it always locks in a net profit (long: higher, short: lower)."""
+        initial = entry - d * risk
+        trail_px = max(self.TRAIL_MIN_PCT * entry, self.TRAIL_STOP_FRAC * risk)
+        if d * (best - entry) < entry * self.fee_buffer() + trail_px:
+            return initial
+        trailed = best - d * trail_px
+        return max(initial, trailed) if d > 0 else min(initial, trailed)
 
     def stop_price(self, entry, leverage):
         entry = float(entry)
@@ -98,6 +128,7 @@ class PaperTrader:
                 raise ValueError('initial_capital must be a finite positive amount')
             self.INITIAL_CAPITAL = float(initial_capital)
         self.trend_candles = {}  # coin -> (15m closes, last close time)
+        self.stop_dist = {}  # coin -> stop distance (fraction of entry) fixed when the position opened
         self.books = {}  # coin -> (best bid, best ask) in USD from the last price fetch
         self.pending_entry = {}  # maker mode: resting entry orders (short-lived, not saved)
         self.pending_exit = {}  # maker mode: resting exit orders (short-lived, not saved)
@@ -111,7 +142,7 @@ class PaperTrader:
 
     def save_state(self):
         with self.lock:
-            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived, 'withdraw_mode': self.withdraw_mode, 'disabled': sorted(self.disabled), 'maker_mode': self.maker_mode, 'maker_fee_pct': self.MAKER_FEE_PCT, 'maker_stats': self.maker_stats, 'fx_rate': self.fx_rate, 'allow_short': self.allow_short}
+            state_data = {'cash': self.cash, 'holdings': self.holdings, 'buy_price': self.buy_price, 'highest_price': self.highest_price, 'history': self.history, 'trades': self.trades, 'loop_count': self.loop_count, 'leverage': self.LEVERAGE, 'position_leverage': self.position_leverage, 'last_buy_time': self.last_buy_time, 'position_entry_time': self.position_entry_time, 'position_entry_fees': self.position_entry_fees, 'position_margin': self.position_margin, 'side': self.side, 'entry_info': self.entry_info, 'risk_profile': self.risk_profile, 'fee_pct': self.TRADE_FEE_PCT, 'max_open': self.max_open, 'orders': self.orders, 'archived': self.archived, 'withdraw_mode': self.withdraw_mode, 'disabled': sorted(self.disabled), 'maker_mode': self.maker_mode, 'maker_fee_pct': self.MAKER_FEE_PCT, 'maker_stats': self.maker_stats, 'fx_rate': self.fx_rate, 'allow_short': self.allow_short, 'stop_dist': self.stop_dist}
             directory = os.path.dirname(os.path.abspath(self.STATE_FILE))
             temp_path = None
             try:
@@ -293,6 +324,7 @@ class PaperTrader:
             self.max_open = int(data.get('max_open', 0))
             self.maker_mode = bool(data.get('maker_mode', False))
             self.allow_short = bool(data.get('allow_short', False))
+            self.stop_dist = {c: float(v) for c, v in (data.get('stop_dist') or {}).items() if c in self.COINS and v}
             self.fx_rate = float(data.get('fx_rate') or 0.0) or None
             self.MAKER_FEE_PCT = float(data.get('maker_fee_pct', self.MAKER_FEE_PCT))
             self.maker_stats.update({k: int(v) for k, v in data.get('maker_stats', {}).items() if k in self.maker_stats})
@@ -468,7 +500,7 @@ class PaperTrader:
             try:
                 r = self.session.get(
                     'https://api.binance.com/api/v3/klines',
-                    params={'symbol': symbol, 'interval': '1m', 'limit': int(limit)},
+                    params={'symbol': symbol, 'interval': self.CANDLE_INTERVAL, 'limit': int(limit)},
                     timeout=10,
                 )
                 r.raise_for_status()
@@ -497,25 +529,40 @@ class PaperTrader:
             warm = min(lengths) if lengths else 0
             self.loop_count = max(self.loop_count, warm)
             self.save_state()
-        return f'Seeded history for {filled}/{len(sym_map)} coins from Binance 1m (warm={warm})'
+        return f'Seeded history for {filled}/{len(sym_map)} coins from Binance {self.CANDLE_INTERVAL} (warm={warm})'
 
     @staticmethod
     def calculate_rsi(prices, period=14):
-        """Calculate Wilder RSI from the latest price history (period price changes)."""
+        """Standard Wilder RSI over the whole price history (smoothed averages, not just the last 14 changes)."""
+        series = PaperTrader._rsi_series(prices, period)
+        return series[-1] if series else None
+
+    @staticmethod
+    def _rsi_series(prices, period=14):
         if period < 1 or len(prices) < period + 1:
-            return None
-        recent = prices[-(period + 1):]
-        changes = [recent[i] - recent[i - 1] for i in range(1, len(recent))]
-        average_gain = sum(max(change, 0.0) for change in changes) / period
-        average_loss = sum(max(-change, 0.0) for change in changes) / period
-        if average_gain == 0.0 and average_loss == 0.0:
-            return 50.0
-        if average_loss == 0.0:
-            return 100.0
-        if average_gain == 0.0:
-            return 0.0
-        rs = average_gain / average_loss
-        return 100.0 - 100.0 / (1.0 + rs)
+            return []
+        changes = [prices[i] - prices[i - 1] for i in range(1, len(prices))]
+        gain = sum(max(c, 0.0) for c in changes[:period]) / period
+        loss = sum(max(-c, 0.0) for c in changes[:period]) / period
+
+        def value(g, l):
+            if g == 0.0 and l == 0.0:
+                return 50.0
+            if l == 0.0:
+                return 100.0
+            return 100.0 - 100.0 / (1.0 + g / l)
+        out = [value(gain, loss)]
+        for c in changes[period:]:
+            gain = (gain * (period - 1) + max(c, 0.0)) / period
+            loss = (loss * (period - 1) + max(-c, 0.0)) / period
+            out.append(value(gain, loss))
+        return out
+
+    @staticmethod
+    def rsi_low(prices, period=14, lookback=10):
+        """Lowest RSI of the last `lookback` candles (the dip may be a few candles old by the time MACD turns up)."""
+        series = PaperTrader._rsi_series(prices, period)
+        return min(series[-lookback:]) if series else None
 
     @staticmethod
     def calculate_sma(prices, period=20):
@@ -592,8 +639,8 @@ class PaperTrader:
         if entry <= 0:
             return 0.0
         lev = float(self.position_leverage.get(coin, self.LEVERAGE) or self.LEVERAGE)
-        base = self.stop_price(entry, lev)
-        return max(0.0, entry - base)
+        dist = self.stop_dist.get(coin) or self.stop_distance_fraction(lev)
+        return max(0.0, entry * dist)
 
     def take_profit_price(self, coin):
         """Take-profit at TP_R * risk from entry, plus fee buffer (below entry for shorts)."""
@@ -604,16 +651,14 @@ class PaperTrader:
         return entry + self.side[coin] * (self.TP_R * risk + entry * self.fee_buffer('tp'))
 
     def effective_stop_price(self, coin):
-        """Initial stop from entry/leverage, moved to breakeven after +BREAKEVEN_R of risk."""
+        """Initial stop from the coin's volatility, then trailing behind the best price (never moves back)."""
         entry = float(self.buy_price.get(coin, 0.0) or 0.0)
         if entry <= 0:
             return None
         d = self.side[coin]
         risk = self.risk_per_unit(coin)
         best = float(self.highest_price.get(coin) or entry)  # lowest price for shorts
-        if risk > 0 and d * (best - entry) >= self.BREAKEVEN_R * risk:
-            return entry * (1.0 + d * self.fee_buffer() * 0.5)
-        return entry - d * risk
+        return self.trail_stop(entry, best, d, risk)
 
     def track_best(self, coin, price):
         best = float(self.highest_price.get(coin) or price)
@@ -625,8 +670,8 @@ class PaperTrader:
         stop, tp = self.effective_stop_price(coin), self.take_profit_price(coin)
         if stop is not None and d * (price - stop) <= 0:
             if d * (stop - entry) >= entry * self.fee_buffer() * 0.25:
-                return 'Breakeven stop (protected after +1R run)'
-            return f'Stop loss ({self.stop_distance_fraction(self.position_leverage[coin]):.2%} from entry)'
+                return 'Trailing stop (profit locked)'
+            return f'Stop loss ({(self.stop_dist.get(coin) or self.stop_distance_fraction(self.position_leverage[coin])):.2%} from entry)'
         seen = price
         if self.maker_mode:  # a resting take-profit order fills only when the book trades up to it
             bid, ask = self.book(coin, price)
@@ -686,7 +731,7 @@ class PaperTrader:
                 in_profit = d * (self.exit_price_now(coin, price) - entry) >= entry * self.EXIT_PROFIT_MULT * self.fee_buffer(
                     'tp' if self.maker_mode else 'sl')
                 # Indicator exits only when already in profit (mirrored for shorts)
-                if not reason and in_profit:
+                if not reason and in_profit and self.INDICATOR_EXITS:
                     if (rsi >= self.RSI_EXIT) if d > 0 else (rsi <= 100 - self.RSI_EXIT):
                         reason = 'RSI exit in profit'
                     elif (macd < macd_signal and rsi >= self.RSI_MACD_EXIT_MIN) if d > 0 else (
@@ -698,7 +743,8 @@ class PaperTrader:
 
             current_time = time.time()
             # LONG: oversold + bullish MACD. SHORT: overbought + bearish MACD.
-            signal = 1 if rsi <= 30 and macd > macd_signal else -1 if rsi >= 70 and macd < macd_signal else 0
+            rsi_min = self.rsi_low(self.history[coin], self.RSI_PERIOD, self.RSI_LOOKBACK)
+            signal = 1 if rsi_min is not None and rsi_min <= self.ENTRY_RSI and macd > macd_signal else -1 if rsi >= 100 - self.ENTRY_RSI and macd < macd_signal else 0
             if (not signal and self.MOMENTUM_SHORT and macd < macd_signal and 20 < rsi < 50
                     and len(self.history[coin]) >= 10 and price < min(self.history[coin][-10:])):
                 signal = -1  # breakdown: price under the lowest close of the last 10 candles while the trend is down
@@ -764,6 +810,7 @@ class PaperTrader:
         self.position_leverage[coin] = total_quantity * self.buy_price[coin] / total_margin
         if old_quantity <= 0:
             self.side[coin] = signal
+            self.stop_dist[coin] = self.dynamic_stop_distance(coin, self.position_leverage[coin])
             self.highest_price[coin] = price
             self.position_entry_time[coin] = current_time
             self.position_entry_fees[coin] = 0.0
@@ -891,6 +938,7 @@ class PaperTrader:
             self.holdings[coin] = 0.0
             self.buy_price[coin] = 0.0
             self.highest_price[coin] = 0.0
+            self.stop_dist.pop(coin, None)
             self.position_leverage[coin] = self.LEVERAGE
             self.position_entry_time[coin] = 0.0
             self.position_entry_fees[coin] = 0.0
