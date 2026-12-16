@@ -411,7 +411,7 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 {% for x in account.data.balances if x.free|float > 0 or x.freeze|float > 0 %}<div class="row"><span>{{x.asset}}</span><b dir="ltr">{{'%g'|format(x.free|float)}} (+{{'%g'|format(x.freeze|float)}})</b></div>{% endfor %}{% endif %}</form>
 </section>
 <section id="backtest"><h3>بکتست (فیوچرز)</h3>
-<select id="bc">{% for c in ['BTC','ETH','SOL','XRP','BNB','TRX','DOGE','AVAX','NEAR','ADA'] %}<option>{{c}}</option>{% endfor %}</select>
+<select id="bc"><option value="auto">همه ارزها (خودکار)</option>{% for c in ['BTC','ETH','SOL','XRP','BNB','TRX','DOGE','AVAX','NEAR','ADA'] %}<option>{{c}}</option>{% endfor %}</select>
 <select id="bd"><option value="3">۳ روز</option><option value="7" selected>۷ روز</option><option value="14">۱۴ روز</option></select>
 <select id="bl">{% for n in [1,2,3,5,10] %}<option value="{{n}}">اهرم {{n}}</option>{% endfor %}</select>
 <label><input type="checkbox" id="bs"> با شورت</label> <button id="bgo">اجرا</button>
@@ -454,7 +454,7 @@ document.querySelectorAll('#bar a').forEach(a=>a.classList.toggle('on',a.hash===
 const $=i=>document.getElementById(i);let tf='15m';
 $('bgo').onclick=async()=>{const o=$('bout');$('bgo').disabled=true;o.textContent='در حال محاسبه…';
 try{const r=await fetch('/backtest?coin='+$('bc').value+'&days='+$('bd').value+'&lev='+$('bl').value+'&short='+($('bs').checked?1:0));
-const d=await r.json();o.textContent=d.error||('معاملات: '+d.count+' | برنده: '+d.wins+' | جمع: '+d.total+'% | میانگین: '+d.avg+'% | بیشترین افت: '+d.drop+'%')}
+const d=await r.json();o.textContent=d.error||('ارزهای بررسی‌شده: '+d.coins+' | معاملات: '+d.count+' | برنده: '+d.wins+' | جمع: '+d.total+'% | میانگین: '+d.avg+'% | بیشترین افت: '+d.drop+'%')}
 catch(e){o.textContent='خطا: '+e}$('bgo').disabled=false};
 try{tf=localStorage.tf||tf;$('coin').value=localStorage.coin||'BTC'}catch(e){}
 async function load(){const c=$('coin').value,i=tf;
@@ -763,11 +763,12 @@ def run_backtest():
     a = request.args
     coin = next((k for k, v in bot.COINS.items() if v['symbol'] == a.get('coin')), None)
     days, lev = a.get('days', 0, int), a.get('lev', 0, int)
-    if not coin or days not in (3, 7, 14) or lev not in (1, 2, 3, 5, 10):
+    if not (coin or a.get('coin') == 'auto') or days not in (3, 7, 14) or lev not in (1, 2, 3, 5, 10):
         abort(400)
     try:
-        rows = backtest.fetch(a['coin'], days)
-        return backtest.run(bot, coin, rows, lev, a.get('short') == '1' and lev > 1)
+        names = [coin] if coin else list(bot.COINS)
+        data = backtest.fetch_many({c: bot.COINS[c]['symbol'] for c in names}, days)
+        return dict(backtest.run(bot, data, lev, a.get('short') == '1' and lev > 1), coins=len(data))
     except RuntimeError as e:
         return {'error': str(e)}
 
