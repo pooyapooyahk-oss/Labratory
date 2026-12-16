@@ -705,15 +705,20 @@ class PaperTrader:
                 'high': float(self.highest_price.get(coin, entry) or entry),
             }
 
-    def trend(self, coin):
-        """+1 up, -1 down, 0 unknown: last closed 15m close against its EMA50."""
+    def trend_info(self, coin):
+        """(trend, gap): trend is +1 up, -1 down, 0 unknown; gap is the last closed 15m close vs its EMA50, in percent."""
         closes, closed_at = self.trend_candles.get(coin, ([], 0.0))
         if len(closes) < 50 or time.time() - closed_at > 1800:
-            return 0
+            return 0, None
         ema = sum(closes[:50]) / 50
         for value in closes[50:]:
             ema += (value - ema) * 2 / 51
-        return 1 if closes[-1] > ema else -1 if closes[-1] < ema else 0
+        gap = (closes[-1] / ema - 1.0) * 100.0 if ema else None
+        return (1 if closes[-1] > ema else -1 if closes[-1] < ema else 0), gap
+
+    def trend(self, coin):
+        """+1 up, -1 down, 0 unknown: last closed 15m close against its EMA50."""
+        return self.trend_info(coin)[0]
 
     def evaluate(self, coin, price):
         with self.lock:

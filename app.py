@@ -4,6 +4,7 @@ import requests
 from concurrent.futures import ThreadPoolExecutor
 from cryptography.fernet import Fernet, InvalidToken
 from flask import Flask, Response, abort, redirect, render_template_string, request
+from markupsafe import Markup
 import candles as sources
 from trader import PaperTrader
 from exchange import read_account
@@ -366,7 +367,7 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <div class="card {{'c4' if real_closed_pnl>=0 else 'c5'}}">📊 سود/زیان بسته‌شده (بعد از کارمزد)<b dir="ltr">{{'%+.3f'|format(real_closed_pnl)}}</b></div></div>
 <p dir="auto">ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> · موجودی: {{w.time or 'هنوز خوانده نشده'}} <span class="r">{{w.error}} {{w.ferror}} {{real.error}}</span></p>
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
-{% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div></section>
+{% for m in market %}<tr>{% for cell in m %}<td>{{cell}}{% endfor %}</tr>{% endfor %}</table></div></section>
 <section id="paper"><h3>📝 معامله کاغذی</h3>
 {% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}<details><summary class="b">⚙️ تنظیمات کاغذی</summary><form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><b>📉 فروش تعهدی کاغذی: {{'روشن' if short else 'خاموش'}}</b><br>
 <button name="do" value="{{'short_off' if short else 'short_on'}}">{{'خاموش کردن' if short else 'روشن کردن'}}</button></form>
@@ -403,7 +404,7 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <div class="card c3">🪙 {{t.crypto}}<b dir="ltr">${{'{:,.2f}'.format(total-cash)}}</b></div>
 <div class="card {{'c4' if pnl>=0 else 'c5'}}">{{'📈' if pnl>=0 else '📉'}} {{t.pnl}}<b dir="ltr">{{'{:+,.2f}'.format(pnl)}}</b></div></div>
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
-{% for m in market %}<tr><td>{{m[0]}}<td>{{m[1]}}<td>{{m[2]}}<td>{{m[3]}}</tr>{% endfor %}</table></div><div class="pos">📝 {{t.paper}}</div>
+{% for m in market %}<tr>{% for cell in m %}<td>{{cell}}{% endfor %}</tr>{% endfor %}</table></div><div class="pos">📝 {{t.paper}}</div>
 <h3>{{t.positions}}</h3>
 {% for p in opens %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if p.net>=0 else '#ef4444'}}">
 <div class="row" style="border:0"><span><b>{{p.coin}}</b> <b class="{{'g' if p.side=='LONG' else 'r'}}">{{p.side}}</b> · {{'%.3g'|format(p.lev)}}x</span><b dir="ltr" class="{{'g' if p.net>=0 else 'r'}}">{{'%+.2f $'|format(p.net)}} ({{'%+.1f'|format(p.net_pct)}}%)</b></div>
@@ -544,12 +545,12 @@ TEXT = {
                total='کل دارایی', cash='نقد', crypto='دارایی ارزی', pnl='سود/زیان', start='شروع', stop='توقف', close='بستن همه',
                confirm='همه پوزیشن‌ها بسته شوند؟', lev='اهرم', save='ثبت', language='زبان',
                pcols=['ارز', 'ورود', 'قیمت', 'حد ضرر', 'حد سود', 'خالص'],
-               mcols=['ارز', 'قیمت $', 'RSI', 'روند ۱۵د'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
+               mcols=['ارز', 'قیمت $', 'RSI (↓کمینه ۱۰ کندل)', 'MACD', 'EMA50 ۱۵د', 'ورود'], hcols=['ارز', 'زمان', 'خالص', 'دلیل']),
     'en': dict(coins='Coins', coins_help='A switched-off coin gets no new trades; its open position is still managed.', is_on='On', is_off='Off', sell='Sell', wd_title='Withdraw money', wd_help='No new positions; open ones close by the usual rules. Do not press Stop.', wd_on='Turn on withdraw mode', wd_off='Resume normal trading', wd_on_title='Withdraw mode is on', wd_done='All money is cash.', paper='Paper mode: no order is ever sent to the exchange.', connection='Tabdeal read-only connection', check='Check connection and balance', connected='Connected', withdraw_warn='This key can withdraw; delete it and create one without withdrawal.', taker='Taker commission (exchange value)', progress='Strategy check', closed_count='Closed trades', open_net='Open positions P/L', dry='Dry-run orders (not sent)', no_orders='No orders built yet.', gross='P/L before fees', net_after='Net profit (after fees)', total_net='Total net profit', total_fee='Total fees', wins='Winning trades', risk_title='Sensitivity and risk', risk_current='Current (unchanged)', risk_low='Careful 5%', risk_medium='Balanced 10%', risk_high='Bold 20%', risk_help='Percent: the most a coin budget loses if the stop is hit. Signals stay the same, only trade size changes.', fee_rate='Fee per side (%)', max_open='Max open positions', unlimited='No limit', tg='Telegram bot', tg_token='Bot token', tg_chat='Chat ID', test='Test', delete='Delete', exchange='Exchange', ex_help='This is still paper trading; keys are only used to read the balance. Create a key without withdrawal permission.', saved='✅ Saved', failed='❌ Failed', sent='✅ Test message sent', home='Dashboard', opened='Opened', closed='Closed', entry_price='Entry price', exit_price='Exit price', fee='Fees', why_in='Entry reason', why_out='Exit reason', empty='No closed trades yet.', why_long='15m uptrend, RSI={rsi}, MACD bullish', why_short='15m downtrend, RSI={rsi}, MACD bearish', chart='Candle chart', wallet='Wallet', soon='Will be enabled once a real exchange is connected.', home_s='Home', chart_s='Chart', wallet_s='Wallet', positions_s='Positions', history_s='History', margin='Invested', value='Current value', net='Current P/L', sl='At stop-loss', tp='At take-profit', tabdeal='Live price (Tabdeal)', storage='Storage (Upstash)', exit='15m trend candles', candles='Candles (auto source)', positions='Open positions', market='Market', history='History', maker_title='Maker mode (limit orders)', maker_help='Off = current behaviour (market orders, taker fee). On = entries and take-profit use limit orders at the maker fee; stop-loss is always taker. An order the price never reaches is cancelled.', maker_state='Status', maker_on_s='On (maker)', maker_off_s='Off (current behaviour)', maker_fee='Maker fee (%)', maker_enable='Turn on maker mode', maker_disable='Back to current mode (taker)', maker_save='Save fee', maker_ex='Maker commission (exchange value)', m_entry='Entries filled / total', m_exit='Exits filled / total', settings='Settings',
                total='Total', cash='Cash', crypto='Crypto assets', pnl='P/L', start='Start', stop='Stop', close='Close all',
                confirm='Close all positions?', lev='Leverage', save='Save', language='Language',
                pcols=['Coin', 'Entry', 'Price', 'Stop', 'Target', 'Net'],
-               mcols=['Coin', 'Price $', 'RSI', '15m trend'], hcols=['Coin', 'Time', 'Net', 'Reason']),
+               mcols=['Coin', 'Price $', 'RSI (↓ low of last 10)', 'MACD', '15m EMA50', 'Entry'], hcols=['Coin', 'Time', 'Net', 'Reason']),
 }
 
 
@@ -683,13 +684,33 @@ def home():
         open_pnl = sum(p['net'] for p in opens)
         real_closed_pnl = sum((t.get('pnl') or 0) for t in (live.s.get('trades') or []))
         market = []
+        up, down, warn = '#4ade80', '#f87171', '#94a3b8'
         for c, info in bot.COINS.items():
             price, h = bot.last_prices.get(c), bot.history[c]
             rsi = bot.calculate_rsi(h)
+            rsi_min = bot.rsi_low(h, bot.RSI_PERIOD, bot.RSI_LOOKBACK)
             macd, sig = bot.calculate_macd(h)
-            market.append((info['symbol'], f'{price:,.4f}' if price else '--',
-                           f'{rsi:.1f}' if rsi is not None else '…',
-                           {1: '🟢▲', -1: '🔴▼', 0: '…'}[bot.trend(c)]))
+            tr, gap = bot.trend_info(c)
+            rsi_ok = rsi_min is not None and rsi_min <= bot.ENTRY_RSI
+            macd_ok = macd is not None and sig is not None and macd > sig
+            if rsi is None:
+                rsi_cell = '…'
+            else:
+                rc = up if rsi <= bot.ENTRY_RSI else down if rsi >= 100 - bot.ENTRY_RSI else '#e2e8f0'
+                mc = up if rsi_ok else warn
+                rsi_cell = Markup(f'<b style="color:{rc}">{rsi:.1f}</b><br><small style="color:{mc}">↓{rsi_min:.1f}</small>')
+            if macd is None or sig is None:
+                macd_cell = '…'
+            else:
+                hist = (macd - sig) / price * 100 if price else 0.0
+                macd_cell = Markup(f'<b style="color:{up if macd_ok else down}">{"▲" if macd_ok else "▼"}</b><br><small>{hist:+.3f}%</small>')
+            if tr == 0 or gap is None:
+                ema_cell = '…'
+            else:
+                ema_cell = Markup(f'<b style="color:{up if tr > 0 else down}">{"▲" if tr > 0 else "▼"}</b><br><small>{gap:+.2f}%</small>')
+            ready = rsi_ok and macd_ok and tr == 1
+            sig_cell = Markup(f'<b style="color:{up}">✅</b>') if ready else Markup(f'<span style="color:{warn}">—</span>')
+            market.append((info['symbol'], f'{price:,.4f}' if price else '--', rsi_cell, macd_cell, ema_cell, sig_cell))
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return render_template_string(
