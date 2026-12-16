@@ -88,22 +88,31 @@ class Live:
         return total
 
     def sync_open_position(self):
-        """Adopt an open futures position from Tabdeal when the bot is not tracking it (e.g. after restart)."""
+        """Adopt an open futures position from Tabdeal when the bot is not tracking it (e.g. after restart).
+        Also clears local tracking when the exchange no longer has an open position."""
         if not all(self.keys()):
             return
         found = coin_found = None
+        errors = 0
         for coin, info in self.bot.COINS.items():
             for symbol in (info['symbol'] + 'USDT', info['symbol'] + '_USDT'):
                 try:
                     row = self.position(symbol)
                 except Exception:
+                    errors += 1
                     continue
-                if row and float(row.get('positionAmt') or 0):
+                if row and abs(float(row.get('positionAmt') or 0)) > 0:
                     found, coin_found = row, coin
                     break
             if found:
                 break
+        # Exchange has nothing open: drop a stale ready position (keep in-flight opens)
         if not found:
+            pos = self.s.get('pos')
+            if pos and pos.get('ready') and errors == 0:
+                self.say(f'Exchange has no open position; cleared local tracking ({pos.get("symbol")})')
+                self.s['pos'] = None
+                self.save()
             return
         try:
             amt = float(found.get('positionAmt') or 0)
@@ -351,10 +360,52 @@ class Live:
         return other
 
     def position(self, symbol):
-        rows = self.call('GET', '/r/fapi/v1/position', symbol=symbol)
-        rows = rows if isinstance(rows, list) else [rows]
-        return next((x for x in rows if x and str(x.get('symbol', '')).replace('_', '') == symbol.replace('_', '')
-                     and x.get('status', 'ACTIVE') == 'ACTIVE' and float(x.get('positionAmt') or 0)), None)
+        """Fetch one open futures position. Tries several field shapes Tabdeal may return."""
+        target = symbol.replace('_', '')
+        rows = None
+        last_err = None
+        for path in ('/r/fapi/v1/position', '/r/fapi/v1/positions', '/r/fapi/v3/position'):
+            try:
+                data = self.call('GET', path, symbol=symbol)
+                rows = data if isinstance(data, list) else data.get('positions') or data.get('data') or [data]
+                break
+            except Exception as e:
+                last_err = e
+                continue
+        if rows is None:
+            if last_err:
+                raise last_err
+            return None
+
+        def amt_of(row):
+            for k in ('positionAmt', 'position_amt', 'qty', 'quantity', 'size', 'amount'):
+                v = row.get(k)
+                if v is not None:
+                    try:
+                        return float(v)
+                    except (TypeError, ValueError):
+                        pass
+            return 0.0
+
+        def status_ok(row):
+            st = str(row.get('status') or row.get('positionStatus') or 'ACTIVE').upper()
+            return st in ('', 'ACTIVE', 'OPEN', 'BOTH', 'LONG', 'SHORT')
+
+        for x in rows:
+            if not x or not isinstance(x, dict):
+                continue
+            sym = str(x.get('symbol') or x.get('tabdealSymbol') or '').replace('_', '')
+            if sym and sym != target:
+                continue
+            if not status_ok(x):
+                continue
+            if abs(amt_of(x)) > 0:
+                # normalise so downstream always finds positionAmt
+                x = dict(x)
+                x.setdefault('positionAmt', amt_of(x))
+                x.setdefault('symbol', symbol)
+                return x
+        return None
 
     def futures_free(self):
         """USDT free in the pro leverage wallet; 0 if unreadable."""

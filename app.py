@@ -405,7 +405,8 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <div class="card {{'c4' if pnl>=0 else 'c5'}}">{{'📈' if pnl>=0 else '📉'}} {{t.pnl}}<b dir="ltr">{{'{:+,.2f}'.format(pnl)}}</b></div></div>
 <h3>{{t.market}}</h3><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}</tr>
 {% for m in market %}<tr>{% for cell in m %}<td>{{cell}}{% endfor %}</tr>{% endfor %}</table></div><div class="pos">📝 {{t.paper}}</div>
-<h3>{{t.positions}}</h3>
+<h3>📌 {{t.positions}}</h3>
+{% if opens %}
 {% for p in opens %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if p.net>=0 else '#ef4444'}}">
 <div class="row" style="border:0"><span><b>{{p.coin}}</b> <b class="{{'g' if p.side=='LONG' else 'r'}}">{{p.side}}</b> · {{'%.3g'|format(p.lev)}}x</span><b dir="ltr" class="{{'g' if p.net>=0 else 'r'}}">{{'%+.2f $'|format(p.net)}} ({{'%+.1f'|format(p.net_pct)}}%)</b></div>
 {% for label,val,cls in [(xl.qty,'%.6g'|format(p.qty),''),(xl.entry,'%.6g'|format(p.entry),''),(xl.now,'%.6g'|format(p.price),''),(xl.move,'%+.2f%%'|format(p.move_pct),'g' if p.move_pct>=0 else 'r'),(xl.best,'%.6g'|format(p.best),''),
@@ -418,21 +419,32 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <form method="post" action="/action" style="margin-top:8px"><input type="hidden" name="csrf" value="{{csrf}}">
 <button name="do" value="sell:{{p.id}}" style="background:#be123c;width:100%" onclick="return confirm('بستن پوزیشن {{p.coin}}؟')">بستن پوزیشن</button></form>
 </div>{% endfor %}
-<h3>{{t.history}}</h3>
+{% else %}<div class="pos">پوزیشن باز کاغذی ندارید.</div>{% endif %}
+
+<details id="paper-history" style="margin:14px 0">
+<summary class="b" style="cursor:pointer;width:100%;text-align:center">📜 {{t.history}} — نمایش / بستن ({{trades|length}})</summary>
+<div style="margin-top:10px">
 {% if sums.count %}<div class="pos"><div class="row"><span>{{t.total_net}}</span><b dir="ltr" class="{{'g' if sums.net>=0 else 'r'}}">{{'%+.2f $'|format(sums.net)}}</b></div>
 <div class="row"><span>{{t.total_fee}}</span><b dir="ltr">${{'%.2f'|format(sums.fee)}}</b></div>
-<div class="row"><span>{{t.wins}}</span><b dir="ltr">{{sums.wins}} / {{sums.count}}</b></div></div>{% endif %}
+<div class="row"><span>{{t.wins}}</span><b dir="ltr">{{sums.wins}} / {{sums.count}}</b></div>
+<div class="row"><span>{{t.closed_count}}</span><b dir="ltr">{{sums.count}} (نمایش {{trades|length}}/10)</b></div>
+<div class="row"><span>{{t.open_net}}</span><b dir="ltr">{{'%+.2f $'|format(opens|sum(attribute='net'))}}</b></div></div>{% endif %}
 {% for x in trades %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if x.net>=0 else '#ef4444'}}">
 <div class="row"><span><b>{{x.coin}}</b> <b class="{{'g' if x.side=='LONG' else 'r'}}">{{x.side}}</b></span><b dir="ltr" class="{{'g' if x.net>=0 else 'r'}}">{{'%+.2f $'|format(x.net)}} ({{'%+.1f'|format(x.pct)}}%)</b></div>
 {% for label,val in x.rows %}<div class="row"><span>{{label}}</span><b dir="auto">{{val}}</b></div>{% endfor %}</div>
 {% else %}<div class="pos">{{t.empty}}</div>{% endfor %}
-<div class="pos"><b>{{t.progress}}</b><div class="row"><span>{{t.closed_count}}</span><b dir="ltr">{{sums.count}} (نمایش {{trades|length}}/10)</b></div>
-<div class="row"><span>{{t.total_net}}</span><b dir="ltr">{{'%+.2f $'|format(sums.net)}}</b></div>
-<div class="row"><span>{{t.open_net}}</span><b dir="ltr">{{'%+.2f $'|format(opens|sum(attribute='net'))}}</b></div></div>
-<h3>{{t.dry}}</h3>
+</div>
+</details>
+
+<details style="margin:14px 0">
+<summary class="b" style="cursor:pointer;width:100%;text-align:center">🧪 {{t.dry}} ({{orders|length}})</summary>
+<div style="margin-top:10px">
 {% for o in orders %}<div class="pos" dir="ltr"><b>{{o.action}} {{o.params.side}} {{o.params.symbol}}</b> · {{o.when}}<br>
 <small>qty {{o.params.quantity}} · borrow {{o.params.borrow_quantity}} · price {{'%.6g'|format(o.price)}}{% if o.stop %} · stop {{'%.6g'|format(o.stop)}} · tp {{'%.6g'|format(o.tp)}}{% endif %}</small></div>
-{% else %}<div class="pos">{{t.no_orders}}</div>{% endfor %}</section>
+{% else %}<div class="pos">{{t.no_orders}}</div>{% endfor %}
+</div>
+</details>
+</section>
 <section id="positions"><h3>پوزیشن باز (واقعی)</h3>{% if real_card %}{% set c = real_card %}<div class="pos" style="border-inline-start:5px solid {{'#f59e0b' if not c.ready else ('#22c55e' if c.pnl is none or c.pnl>=0 else '#ef4444')}}">
 <div class="row" style="border:0"><span dir="ltr"><b>{{c.symbol}}</b> <b class="{{'g' if c.side=='LONG' else 'r'}}">{{c.side}}</b> · {{c.lev}}x</span>{% if c.pnl is not none %}<b dir="ltr" class="{{'g' if c.pnl>=0 else 'r'}}">{{'%+.3f $'|format(c.pnl)}} ({{'%+.1f'|format(c.pnl_pct)}}%)</b>{% endif %}</div>
 {% if not c.ready %}<div class="row"><span>⚠️ سفارش فرستاده شده ولی حد ضرر/سود هنوز تأیید نشده</span></div>{% endif %}

@@ -46,7 +46,7 @@ class PaperTrader:
     BASE_ALLOCATION_PCT = ALLOCATION_PCT  # Fraction of available cash budgeted per entry (tune 0.50-0.95).
     MIN_CASH_BUFFER_PCT = 0.05  # Keep at least 5% of available cash uncommitted for costs/slippage.
     MIN_SPEND_USD = 2.0  # Ignore dust entries
-    SHORTS_ENABLED = False  # master switch: False = LONG only, no short is ever opened (paper or real), whatever the toggles say
+    SHORTS_ENABLED = True  # master switch: True = shorts allowed when allow_short is on
     MOMENTUM_SHORT = True  # also SHORT a breakdown in a 15m downtrend (not only an overbought bounce)
     ENTRY_RSI = 35  # LONG entry when RSI <= ENTRY_RSI (was 30: too strict); SHORT mirrored (>= 100 - ENTRY_RSI)
     RSI_EXIT = 70  # RSI exit (long >= 70, short <= 30), only when already in profit
@@ -788,9 +788,14 @@ class PaperTrader:
                 if principal < self.MIN_SPEND_USD:
                     return
                 if self.maker_mode:
-                    # Rest a limit order on our own side of the book; it fills only if price comes to it.
+                    # Rest a passive limit: buy at bid, sell at ask. Fills when price trades through.
                     bid, ask = self.book(coin, price)
-                    self.pending_entry[coin] = {'signal': signal, 'limit': bid if signal > 0 else ask,
+                    if bid is None or ask is None or bid <= 0 or ask <= 0:
+                        # thin book: fall back to last price (still treated as maker for fee accounting)
+                        self.open_fill(coin, signal, price, principal, rsi, fee_rate, 'LIMIT_MAKER')
+                        return
+                    limit = bid if signal > 0 else ask
+                    self.pending_entry[coin] = {'signal': signal, 'limit': float(limit),
                                                 'principal': principal, 'rsi': rsi, 'created': current_time}
                     self.last_buy_time[coin] = current_time
                     return
@@ -841,42 +846,48 @@ class PaperTrader:
         """Decide how a position is closed. Maker mode off: always a market close (original behaviour)."""
         if not self.maker_mode:
             return self.close_position(coin, price, reason)
-        if reason.startswith('Take-profit'):
-            # resting limit order at the target: fills exactly at the target price, maker fee
-            self.pending_exit.pop(coin, None)
-            return self.close_position(coin, self.take_profit_price(coin) or price, reason,
-                                       self.MAKER_FEE_PCT, True)
-        if reason.startswith(('RSI exit', 'MACD exit')):
-            # not urgent: rest a limit order on our own side of the book and wait for it
+        if reason.startswith(('Take-profit', 'RSI exit', 'MACD exit')):
+            # Rest a limit on the passive side; process_pending fills it at maker fee when price reaches it.
+            # Take-profit uses the exact TP price; indicator exits use the current passive book side.
             if coin not in self.pending_exit:
                 bid, ask = self.book(coin, price)
-                self.pending_exit[coin] = {'limit': ask if self.side[coin] > 0 else bid,
-                                           'reason': reason, 'created': time.time()}
+                if reason.startswith('Take-profit'):
+                    limit = self.take_profit_price(coin) or (ask if self.side[coin] > 0 else bid)
+                else:
+                    limit = ask if self.side[coin] > 0 else bid  # sell at ask / buy at bid
+                if limit and limit > 0:
+                    self.pending_exit[coin] = {'limit': float(limit), 'reason': reason, 'created': time.time()}
             return False
         # stop-loss, breakeven stop, manual: must get out now, taker
         self.pending_exit.pop(coin, None)
         return self.close_position(coin, price, reason)
 
     def process_pending(self, coin, price):
-        """Maker mode: fill, expire or cancel this coin's resting limit orders from the current book."""
+        """Maker mode: fill, expire or cancel this coin's resting limit orders from the current book/last price."""
         now = time.time()
         bid, ask = self.book(coin, price)
+        # Prefer book sides; fall back to last trade price so fills still work with thin books
+        mid = price if price and price > 0 else ((bid + ask) / 2 if bid and ask else bid or ask or 0)
         order = self.pending_entry.get(coin)
         if order:
             signal, limit = order['signal'], order['limit']
             if self.withdraw_mode or coin in self.disabled or now - order['created'] > self.ENTRY_TTL_SECONDS:
                 del self.pending_entry[coin]
                 self.maker_stats['entry_expired'] += 1
-            elif (ask <= limit) if signal > 0 else (bid >= limit):
-                del self.pending_entry[coin]
-                fee_rate = self.fee_rate('entry')
-                principal = order['principal']
-                lev = float(self.LEVERAGE)
-                if ((self.holdings[coin] > 0 and self.side[coin] != signal)
-                        or principal * (1.0 + lev * fee_rate) > self.cash[coin] + 1e-9):
-                    self.maker_stats['entry_expired'] += 1
-                elif self.open_fill(coin, signal, limit, principal, order['rsi'], fee_rate, 'LIMIT_MAKER'):
-                    self.maker_stats['entry_filled'] += 1
+            else:
+                # Long limit buy fills when market trades down to/through our bid (ask or last <= limit)
+                # Short limit sell fills when market trades up to/through our ask (bid or last >= limit)
+                filled = (min(ask or mid, mid) <= limit) if signal > 0 else (max(bid or mid, mid) >= limit)
+                if filled:
+                    del self.pending_entry[coin]
+                    fee_rate = self.fee_rate('entry')
+                    principal = order['principal']
+                    lev = float(self.LEVERAGE)
+                    if ((self.holdings[coin] > 0 and self.side[coin] != signal)
+                            or principal * (1.0 + lev * fee_rate) > self.cash[coin] + 1e-9):
+                        self.maker_stats['entry_expired'] += 1
+                    elif self.open_fill(coin, signal, limit, principal, order['rsi'], fee_rate, 'LIMIT_MAKER'):
+                        self.maker_stats['entry_filled'] += 1
         order = self.pending_exit.get(coin)
         if order:
             d, limit = self.side[coin], order['limit']
@@ -885,10 +896,14 @@ class PaperTrader:
             elif now - order['created'] > self.EXIT_TTL_SECONDS:
                 del self.pending_exit[coin]
                 self.maker_stats['exit_expired'] += 1
-            elif (bid >= limit) if d > 0 else (ask <= limit):
-                del self.pending_exit[coin]
-                if self.close_position(coin, limit, order['reason'], self.MAKER_FEE_PCT, True):
-                    self.maker_stats['exit_filled'] += 1
+            else:
+                # Closing long (sell limit): fill when bid/last reaches our ask-side limit
+                # Closing short (buy limit): fill when ask/last reaches our bid-side limit
+                filled = (max(bid or mid, mid) >= limit) if d > 0 else (min(ask or mid, mid) <= limit)
+                if filled:
+                    del self.pending_exit[coin]
+                    if self.close_position(coin, limit, order['reason'], self.MAKER_FEE_PCT, True):
+                        self.maker_stats['exit_filled'] += 1
 
     def update_market(self, prices):
         """Apply live prices and enforce stop losses on every successful quote cycle."""
