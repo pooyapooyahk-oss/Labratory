@@ -621,12 +621,8 @@ class Live:
         """Long on one coin, asked for by the owner. The bot then manages its stop like its own trades."""
         with self.lock:
             if self.s.get('paper'):
-                if self.s.get('ppos'):
-                    self.note = 'یک معامله‌ی پیپر باز است'
-                else:
-                    self.s['drain'] = False
-                    self.paper_open(coin, 1)
-                    self.note = 'خرید انجام شد' if self.s.get('ppos') else 'خرید پیپر انجام نشد'
+                self.s['drain'] = False
+                self.note = 'خرید انجام شد' if self.paper_open(coin, 1) else 'خرید پیپر انجام نشد (این ارز باز است یا موجودی کم است)'
                 return
             if self.s['pos']:
                 self.note = 'یک پوزیشن باز است؛ اول آن را ببندید'
@@ -651,9 +647,10 @@ class Live:
     def manual_sell(self, coin):
         with self.lock:
             if self.s.get('paper'):
-                p, price = self.s.get('ppos'), self.bot.last_prices.get(coin)
-                if p and p['coin'] == coin and price:
-                    self.paper_close(price, 'Manual close')
+                p = next((x for x in self.book_() if x['coin'] == coin), None)
+                price = self.bot.last_prices.get(coin)
+                if p and price:
+                    self.paper_close(p, price, 'Manual close')
                     self.note = 'پوزیشن بسته شد'
                 else:
                     self.note = 'برای این ارز معامله‌ی پیپر باز نیست'
@@ -771,25 +768,47 @@ class Live:
         return out
 
     # ---- paper mode: same rules, no order is ever sent ----
+    PAPER_START, PAPER_SHARE, PAPER_MAX = 10.0, 0.10, 10
+    PAPER_LONG_RSI, PAPER_SHORT_RSI = 50, 55  # looser than real so paper trades more often
+
+    def book_(self):
+        """Open paper trades, at most one per coin."""
+        old = self.s.pop('ppos', None)
+        rows = self.s.setdefault('pbook', [])
+        if old:
+            rows.append(old)
+        return rows
+
+    def paper_wallet(self):
+        with self.lock:
+            cash = self.s.get('pcash', self.PAPER_START)
+            used = pnl = 0.0
+            rows = []
+            for p in self.book_():
+                price = self.bot.last_prices.get(p['coin']) or p['entry']
+                gain = p['side'] * (price - p['entry']) * p['qty'] - (price + p['entry']) * p['qty'] * self.bot.decision_fee('sl')
+                used += p['entry'] * p['qty'] / p['lev']
+                pnl += gain
+                rows.append(dict(p, pnl=gain))
+            return dict(total=cash + pnl, free=max(cash - used, 0.0), open=pnl, closed=cash - self.PAPER_START, rows=rows)
+
     def set_paper(self, on):
         with self.lock:
-            if self.s['pos'] or self.s.get('ppos'):
+            if self.s['pos'] or self.book_():
                 self.note = 'تا وقتی معامله‌ی باز دارید حالت عوض نمی‌شود'
                 return
             self.s.update(paper=bool(on), on=False, drain=False, error='')  # always off after a switch
             self.save()
 
     def paper_open(self, coin, side):
-        price = self.bot.last_prices.get(coin)
-        if not price:
-            return
-        lev, previous = float(self.s.get('lev') or 1), self.s['coin']
-        self.s['coin'] = coin
-        base = float(self.s.get('budget') or 100)  # virtual money when no budget is set
-        amount = self.sized(base, base)
-        self.s['coin'] = previous
-        if not amount:
-            return
+        price, rows = self.bot.last_prices.get(coin), self.book_()
+        if not price or len(rows) >= self.PAPER_MAX or any(p['coin'] == coin for p in rows):
+            return False
+        w = self.paper_wallet()
+        amount = min(self.s.get('pcash', self.PAPER_START) * self.PAPER_SHARE, w['free'])
+        if amount < 0.05:
+            return False
+        lev = float(self.s.get('lev') or 1)
         bid, ask = self.bot.book(coin, price)
         entry = ask if side > 0 else bid
         if lev > 1 and self.cfg('stop_mode') != 'manual':
@@ -799,45 +818,46 @@ class Live:
             dist, gain = self.s['stop'] / 100, self.s['tp'] / 100
             if lev > 1:
                 dist = min(dist, self.bot.stop_distance_fraction(lev))
-        self.s.update(last=time.time(), ppos=dict(
+        rows.append(dict(
             paper=True, coin=coin, symbol=self.bot.COINS[coin]['symbol'] + 'USDT', side=side, lev=lev, entry=entry,
             qty=amount * lev / entry, dist=dist, best=entry, stop=entry * (1 - side * dist),
             tp=entry * (1 + side * gain), opened=time.time(), ready=True))
+        self.s.setdefault('plast', {})[coin] = time.time()
         self.save()
-        self.say(f"{'LONG' if side > 0 else 'SHORT'} {self.s['ppos']['symbol']} @ {entry:.6g}")
+        self.say(f"{'LONG' if side > 0 else 'SHORT'} {rows[-1]['symbol']} @ {entry:.6g}")
+        return True
 
-    def paper_close(self, price, why):
-        p, self.s['ppos'] = self.s['ppos'], None
+    def paper_close(self, p, price, why):
+        self.book_().remove(p)
         self._record_trade(p, price, p['qty'], why)
+        self.s['pcash'] = self.s.get('pcash', self.PAPER_START) + (self.s['trades'][0].get('pnl') or 0)
         self.save()
 
     def paper_step(self, fresh):
-        p = self.s.get('ppos')
         if not fresh:
             return
-        if p:
+        for p in list(self.book_()):
             price = self.bot.last_prices.get(p['coin'])
             if not price:
-                return
+                continue
             d = p['side']
             bid, ask = self.bot.book(p['coin'], price)
             out = bid if d > 0 else ask
             if d * (out - p['stop']) <= 0:
-                return self.paper_close(out, 'Stop loss')
-            if d * (out - p['tp']) >= 0:
-                return self.paper_close(out, 'Take-profit')
-            if self.draining(p, p['coin'], price):
-                return self.paper_close(out, 'Manual (bot switched off)')
-            if p['lev'] > 1:
+                self.paper_close(p, out, 'Stop loss')
+            elif d * (out - p['tp']) >= 0:
+                self.paper_close(p, out, 'Take-profit')
+            elif self.draining(p, p['coin'], price):
+                self.paper_close(p, out, 'Manual (bot switched off)')
+            elif p['lev'] > 1:
                 p['best'] = max(p['best'], out) if d > 0 else min(p['best'], out)
                 new = self.bot.trail_stop(p['entry'], p['best'], d, p['entry'] * p['dist'])
                 p['stop'] = max(p['stop'], new) if d > 0 else min(p['stop'], new)
+        if not self.s['on']:
             return
-        if not self.s['on'] or time.time() - self.s['last'] <= self.cfg('cooldown') * 60 or self.guard():
-            return
-        found = self.signals()
-        if found:
-            self.paper_open(*found[0])
+        for coin, side in self.signals():
+            if time.time() - self.s.get('plast', {}).get(coin, 0) > 300:  # 5 min per coin
+                self.paper_open(coin, side)
 
     def enable(self):
         if self.s.get('paper'):
@@ -889,7 +909,7 @@ class Live:
         """(coin, side) with a signal right now, most extreme RSI first. side 1 = long, -1 = short (futures only)."""
         found = []
         shorts = self.bot.SHORTS_ENABLED and self.s.get('short') and self.s['lev'] > 1
-        for coin in ([c for c in self.bot.COINS if self.alloc(c) > 0] if self.s['auto'] else [self.s['coin']]):
+        for coin in ([c for c in self.bot.COINS if self.alloc(c) > 0 or self.s.get('paper')] if self.s['auto'] or self.s.get('paper') else [self.s['coin']]):
             price, hist = self.bot.last_prices.get(coin), self.bot.history.get(coin)
             if not price or not hist:
                 continue
@@ -899,9 +919,9 @@ class Live:
                 continue
             trend = self.bot.trend(coin)
             rsi_min = self.bot.rsi_low(hist, self.bot.RSI_PERIOD, self.bot.RSI_LOOKBACK)
-            if rsi_min is not None and rsi_min <= self.LONG_RSI and macd > signal and trend == 1:
+            if rsi_min is not None and rsi_min <= (self.PAPER_LONG_RSI if self.s.get('paper') else self.LONG_RSI) and macd > signal and trend == 1:
                 found.append((rsi_min, coin, 1))
-            elif shorts and rsi >= 100 - self.bot.ENTRY_RSI and macd < signal and trend == -1:
+            elif shorts and rsi >= (self.PAPER_SHORT_RSI if self.s.get('paper') else 100 - self.bot.ENTRY_RSI) and macd < signal and trend == -1:
                 found.append((100 - rsi, coin, -1))
             elif (shorts and getattr(self.bot, 'MOMENTUM_SHORT', False) and trend == -1 and macd < signal and 20 < rsi < 50
                   and len(hist) >= 10 and price < min(hist[-10:])):
@@ -1040,7 +1060,7 @@ class Live:
     def forget(self):
         """Owner checked the exchange by hand."""
         with self.lock:
-            self.s.update(on=False, pos=None, ppos=None, error='')
+            self.s.update(on=False, pos=None, ppos=None, pbook=[], error='')
             self.save()
 
     def step(self, signals_fresh):

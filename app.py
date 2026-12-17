@@ -406,17 +406,20 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <h3>دارایی‌ها</h3>
 {% set w = wallet %}{% set p = real.pos if real.pos and real.pos.ready else none %}
 {% set real_open_pnl = real_card.pnl if real_card is defined and real_card and real_card.pnl is not none else (w.fpnl if w.fpnl is defined and w.fpnl is not none else none) %}
-<div class="cards"><div class="card c1">🚀 کیف اهرم حرفه‌ای<b dir="ltr">{{'$%.3f'|format(w.ftotal) if w.ftotal is defined and w.ftotal is not none else '—'}}</b></div>
+{% if paper %}<div class="cards"><div class="card c1">🧪 کیف کاغذی<b dir="ltr">${{'%.3f'|format(pw.total)}}</b></div>
+<div class="card c2">آزاد برای معامله<b dir="ltr">${{'%.3f'|format(pw.free)}}</b></div>
+<div class="card c3">سود/زیان باز<b dir="ltr">{{'%+.3f'|format(pw.open)}}</b></div>
+<div class="card c4">سود/زیان بسته‌شده<b dir="ltr">{{'%+.3f'|format(pw.closed)}}</b></div></div>{% else %}<div class="cards"><div class="card c1">🚀 کیف اهرم حرفه‌ای<b dir="ltr">{{'$%.3f'|format(w.ftotal) if w.ftotal is defined and w.ftotal is not none else '—'}}</b></div>
 <div class="card c2">💵 آزاد برای معامله<b dir="ltr">{{'$%.3f'|format(w.ffree) if w.ffree is defined and w.ffree is not none else '—'}}</b></div>
 <div class="card {{'c4' if real_open_pnl is not none and real_open_pnl>=0 else 'c5' if real_open_pnl is not none else 'c3'}}">📈 سود/زیان باز (بعد از کارمزد)<b dir="ltr">{{'%+.3f $'|format(real_open_pnl) if real_open_pnl is not none else '—'}}</b></div>
-<div class="card {{'c4' if real_closed_pnl>=0 else 'c5'}}">📊 سود/زیان بسته‌شده (بعد از کارمزد)<b dir="ltr">{{'%+.3f'|format(real_closed_pnl)}}</b></div></div>
+<div class="card {{'c4' if real_closed_pnl>=0 else 'c5'}}">📊 سود/زیان بسته‌شده (بعد از کارمزد)<b dir="ltr">{{'%+.3f'|format(real_closed_pnl)}}</b></div></div>{% endif %}
 <p dir="auto">ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> <span class="r">{{w.error}} {{w.ferror}} {{real.error}}</span></p>
 <form method="post" action="/action" style="display:flex"><input type="hidden" name="csrf" value="{{csrf}}">
 <button style="flex:1;background:#047857" name="do" value="live_on" onclick="return confirm('{{'حالت پیپر روشن شود؟' if paper else 'با پول واقعی روشن شود؟'}}')">روشن</button>
 <button style="flex:1;background:#be123c" name="do" value="live_off" onclick="return confirm('خاموش شود؟ معامله‌ی باز با حد ضرر می‌ماند و در سود بسته می‌شود.')">خاموش</button></form>
 <form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
 <button style="width:100%;background:{{'#b45309' if paper else '#334155'}}" name="do" value="{{'live_real:' if paper else 'live_paper:'}}" onclick="return confirm('{{'برگشت به حالت واقعی با پول واقعی؟' if paper else 'رفتن به حالت پیپر؟ سفارشی ارسال نمی‌شود.'}} ربات خاموش می‌شود.')">{{'حالت: پیپر (آزمایشی)' if paper else 'حالت: واقعی'}}</button></form>
-{% if ppos %}<div class="pos"><b>معامله‌ی پیپر باز:</b> <span dir="ltr">{{ppos.symbol}} {{'LONG' if ppos.side>0 else 'SHORT'}} @ {{'%.6g'|format(ppos.entry)}} · SL {{'%.6g'|format(ppos.stop)}} · TP {{'%.6g'|format(ppos.tp)}}</span></div>{% endif %}
+{% if paper %}<p>معامله‌های کاغذی باز: {{pw.rows|length}} از ۱۰</p>{% for p in pw.rows %}<div class="pos" style="padding:8px"><div class="row" style="border:0"><span dir="ltr"><b>{{p.symbol}}</b> {{'LONG' if p.side>0 else 'SHORT'}} @ {{'%.6g'|format(p.entry)}}</span><b dir="ltr" class="{{'g' if p.pnl>=0 else 'r'}}">{{'%+.3f $'|format(p.pnl)}}</b></div></div>{% endfor %}{% endif %}
 {% if real.drain and real.pos %}<p>در حال خاموش شدن: منتظر بسته شدن معامله‌ی باز</p>{% endif %}
 {% if note %}<p class="{{'g' if note_ok else 'r'}}">{{note}}</p>{% endif %}
 <h3>{{t.market}}</h3><form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><div class="cards">{% for m in market %}<div class="pos" style="margin:0">
@@ -738,7 +741,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return translate(lang, render_template_string(
-            PAGE, cfg=live.cfg, paper=live.s.get('paper'), ppos=live.s.get('ppos'), short=bot.allow_short, real=live.s, diag=live.diagnose(), real_card=real_position_card(), xl=XL[lang], note=note, note_ok=note_ok, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl, real_closed_pnl=real_closed_pnl,
+            PAGE, cfg=live.cfg, paper=live.s.get('paper'), pw=live.paper_wallet(), short=bot.allow_short, real=live.s, diag=live.diagnose(), real_card=real_position_card(), xl=XL[lang], note=note, note_ok=note_ok, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl, real_closed_pnl=real_closed_pnl,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,
