@@ -612,6 +612,43 @@ class Live:
             self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, short=bool(short), auto=auto, on=False, error='')
             self.save()
 
+    def manual_buy(self, coin):
+        """Long on one coin, asked for by the owner. The bot then manages its stop like its own trades."""
+        with self.lock:
+            if self.s['pos']:
+                self.note = 'یک پوزیشن باز است؛ اول آن را ببندید'
+                return
+            before = self.s['coin']
+            try:
+                account = self.call('GET', '/r/api/v1/account')
+                if not account.get('canTrade') or account.get('canWithdraw'):
+                    raise RuntimeError('key must allow trading and NOT withdrawal')
+                self.s.update(coin=coin, error='')
+                self.check_tradable()
+                self.buy(1)
+                self.note = 'خرید انجام شد' if self.s['pos'] else self.s['error']
+            except Exception as e:
+                if self.s['pos']:
+                    self.halt(str(e))
+                else:
+                    self.s['coin'] = before
+                self.note = str(e)[:150]
+            self.save()
+
+    def manual_sell(self, coin):
+        with self.lock:
+            p = self.s['pos']
+            symbol = self.bot.COINS[coin]['symbol'] + 'USDT'
+            if not p or not p.get('ready') or str(p['symbol']).replace('_', '') != symbol:
+                self.note = 'برای این ارز پوزیشن باز آماده‌ای نیست'
+                return
+            try:
+                self.close('Manual close')
+                self.note = 'پوزیشن بسته شد'
+            except Exception as e:
+                self.halt(str(e))
+                self.note = str(e)[:150]
+
     def enable(self):
         with self.lock:
             try:
