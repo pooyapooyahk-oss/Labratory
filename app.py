@@ -419,7 +419,7 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <button style="flex:1;background:#be123c" name="do" value="live_off" onclick="return confirm('خاموش شود؟ معامله‌ی باز با حد ضرر می‌ماند و در سود بسته می‌شود.')">خاموش</button></form>
 <form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
 <button style="width:100%;background:{{'#b45309' if paper else '#334155'}}" name="do" value="{{'live_real:' if paper else 'live_paper:'}}" onclick="return confirm('{{'برگشت به حالت واقعی با پول واقعی؟' if paper else 'رفتن به حالت پیپر؟ سفارشی ارسال نمی‌شود.'}} ربات خاموش می‌شود.')">{{'حالت: پیپر (آزمایشی)' if paper else 'حالت: واقعی'}}</button></form>
-{% if paper %}<p>معامله‌های کاغذی باز: {{pw.rows|length}} از ۱۰</p>{% for p in pw.rows %}<div class="pos" style="padding:8px"><div class="row" style="border:0"><span dir="ltr"><b>{{p.symbol}}</b> {{'LONG' if p.side>0 else 'SHORT'}} @ {{'%.6g'|format(p.entry)}}</span><b dir="ltr" class="{{'g' if p.pnl>=0 else 'r'}}">{{'%+.3f $'|format(p.pnl)}}</b></div></div>{% endfor %}{% endif %}
+
 {% if real.drain and real.pos %}<p>در حال خاموش شدن: منتظر بسته شدن معامله‌ی باز</p>{% endif %}
 {% if note %}<p class="{{'g' if note_ok else 'r'}}">{{note}}</p>{% endif %}
 <h3>{{t.market}}</h3><form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><div class="cards">{% for m in market %}<div class="pos" style="margin:0">
@@ -427,14 +427,18 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 {% for label in ['RSI','MACD','روند','سیگنال'] %}<div class="row"><span>{{label}}</span><span dir="ltr" style="text-align:end">{{m[loop.index+1]}}</span></div>{% endfor %}
 <div style="display:flex"><button style="flex:1;background:#047857" name="do" value="live_buy:{{m[0]}}" onclick="return confirm('خرید {{'پیپر' if paper else 'واقعی'}} (لانگ) {{m[0]}} با اهرم {{real.lev}} و مبلغ {{real.budget or 'کل موجودی'}}؟')">خرید</button>
 <button style="flex:1;background:#be123c" name="do" value="live_sell:{{m[0]}}" onclick="return confirm('بستن پوزیشن {{m[0]}}؟')">فروش</button></div></div>{% endfor %}</div></form></section>
-<section id="positions"><h3>پوزیشن باز (واقعی)</h3>{% if real_card %}{% set c = real_card %}<div class="pos" style="border-inline-start:5px solid {{'#f59e0b' if not c.ready else ('#22c55e' if c.pnl is none or c.pnl>=0 else '#ef4444')}}">
+<section id="positions">{% if paper %}<h3>پوزیشن‌های کاغذی</h3><p>باز: {{pw.rows|length}} از ۱۰</p>
+{% for p in pw.rows %}<div class="pos"><div class="row" style="border:0"><span dir="ltr"><b>{{p.symbol}}</b> <b class="{{'g' if p.side>0 else 'r'}}">{{'LONG' if p.side>0 else 'SHORT'}}</b> · {{'%.3g'|format(p.lev)}}x</span><b dir="ltr" class="{{'g' if p.pnl>=0 else 'r'}}">{{'%+.3f $'|format(p.pnl)}}</b></div>
+<div class="row"><span>ورود</span><b dir="ltr">{{'%.6g'|format(p.entry)}}</b></div><div class="row"><span>حد ضرر</span><b dir="ltr">{{'%.6g'|format(p.stop)}}</b></div><div class="row"><span>حد سود</span><b dir="ltr">{{'%.6g'|format(p.tp)}}</b></div>
+<form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><button name="do" value="live_sell:{{p.symbol[:-4]}}" style="background:#be123c" onclick="return confirm('بستن {{p.symbol}} کاغذی؟')">بستن</button></form></div>
+{% else %}<p>معامله‌ی کاغذی بازی نیست.</p>{% endfor %}{% else %}<h3>پوزیشن باز (واقعی)</h3>{% if real_card %}{% set c = real_card %}<div class="pos" style="border-inline-start:5px solid {{'#f59e0b' if not c.ready else ('#22c55e' if c.pnl is none or c.pnl>=0 else '#ef4444')}}">
 <div class="row" style="border:0"><span dir="ltr"><b>{{c.symbol}}</b> <b class="{{'g' if c.side=='LONG' else 'r'}}">{{c.side}}</b> · {{c.lev}}x</span>{% if c.pnl is not none %}<b dir="ltr" class="{{'g' if c.pnl>=0 else 'r'}}">{{'%+.3f $'|format(c.pnl)}} ({{'%+.1f'|format(c.pnl_pct)}}%)</b>{% endif %}</div>
 {% if not c.ready %}<div class="row"><span>⚠️ سفارش فرستاده شده ولی حد ضرر/سود هنوز تأیید نشده</span></div>{% endif %}
 {% for label,val in c.rows %}<div class="row"><span>{{label}}</span><b dir="ltr">{{val}}</b></div>{% endfor %}
 <form method="post" action="/action" style="margin-top:8px"><input type="hidden" name="csrf" value="{{csrf}}">
 <button name="do" value="live_close" style="background:#be123c;width:100%" onclick="return confirm('بستن پوزیشن واقعی {{c.symbol}}؟')">بستن پوزیشن</button></form>
 </div>{% else %}<div class="pos">پوزیشن باز واقعی ندارید.</div>{% endif %}
-</section>
+{% endif %}</section>
 <section id="history"><h3>تاریخچه</h3>
 {% for x in real.trades %}<div class="pos" style="border-inline-start:5px solid {{'#22c55e' if x.pnl is not none and x.pnl>=0 else '#ef4444' if x.pnl is not none else '#f59e0b'}}">
 <div class="row" style="border:0"><span dir="ltr"><b style="background:{{'#b45309' if x.paper else '#047857'}};border-radius:6px;padding:2px 6px">{{'پیپر' if x.paper else 'واقعی'}}</b> <b>{{x.symbol}}</b> <b class="{{'g' if (x.side or 'LONG')=='LONG' else 'r'}}">{{x.side or 'LONG'}}</b>{% if x.lev %} · {{'%.3g'|format(x.lev)}}x{% endif %}</span>
