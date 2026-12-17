@@ -3,6 +3,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from trader import PaperTrader
+from live import Live
 
 STEP = 300
 
@@ -60,9 +61,9 @@ def run(bot, data, lev, shorts):
 
     def signal(coin, c):
         """(rank, side) like Live.signals(), or None."""
-        hist = closes[coin][-sim.HISTORY_LIMIT:]
+        hist = closes[coin][-min(120, sim.HISTORY_LIMIT):]  # the bot keeps 120 closed candles
         trend15 = list(quarters[coin].values())[-150:]
-        if len(closes[coin]) < 577 or len(trend15) < 50:
+        if len(closes[coin]) < 120 or len(trend15) < 50:
             return None
         ema = sum(trend15[:50]) / 50
         for v in trend15[50:]:
@@ -70,7 +71,7 @@ def run(bot, data, lev, shorts):
         trend = 1 if trend15[-1] > ema else -1
         rsi, (macd, sig) = sim.calculate_rsi(hist), sim.calculate_macd(hist)
         low = sim.rsi_low(hist, sim.RSI_PERIOD, sim.RSI_LOOKBACK)
-        if low <= sim.ENTRY_RSI and macd > sig and trend == 1:
+        if low is not None and low <= Live.LONG_RSI and macd > sig and trend == 1:
             return low, 1
         if shorts and trend == -1 and macd < sig:
             if rsi >= 100 - sim.ENTRY_RSI:
@@ -78,6 +79,15 @@ def run(bot, data, lev, shorts):
             if sim.MOMENTUM_SHORT and 20 < rsi < 50 and c < min(hist[-10:]):
                 return 50 + rsi, -1
         return None
+
+    def exit_signal(p, price):
+        hist, d = closes[p['coin']][-120:], p['d']
+        rsi, (macd, sig) = sim.calculate_rsi(hist), sim.calculate_macd(hist)
+        if d * (price - p['entry']) < p['entry'] * sim.EXIT_PROFIT_MULT * sim.fee_buffer():
+            return False
+        if (rsi >= sim.RSI_EXIT) if d > 0 else (rsi <= 100 - sim.RSI_EXIT):
+            return True
+        return (macd < sig and rsi >= sim.RSI_MACD_EXIT_MIN) if d > 0 else (macd > sig and rsi <= 100 - sim.RSI_MACD_EXIT_MIN)
 
     for t in sorted(set().union(*at.values())):
         now = {coin: data[coin][at[coin][t]] for coin in data if t in at[coin]}
@@ -95,6 +105,9 @@ def run(bot, data, lev, shorts):
             if hit_stop or hit_tp:  # both in one candle: assume the stop came first
                 price = (min(o, pos['stop']) if d > 0 else max(o, pos['stop'])) if hit_stop else pos['tp']
                 trades.append(max((d * (price / pos['entry'] - 1) - cost) * lev, -1.0) * 100)
+                pos = None
+            elif sim.INDICATOR_EXITS and exit_signal(pos, c):
+                trades.append((d * (c / pos['entry'] - 1) - cost) * lev * 100)
                 pos = None
             else:
                 pos['best'] = max(pos['best'], c) if d > 0 else min(pos['best'], c)
