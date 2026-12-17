@@ -29,6 +29,7 @@ class Live:
         except (TypeError, ValueError):
             pass
         self.s['trades'] = list(self.s.get('trades') or [])[:100]
+        self.apply()
         self.wallet = dict(usdt=None, coin=0.0, time='', error='')
         self.checked = 0
         self.note = ''  # why the last settings save was refused (display only)
@@ -262,7 +263,7 @@ class Live:
 
     def amount(self):
         free = self.free_usdt()
-        return min(self.s['budget'] or free * 0.995, free * 0.995)  # small margin for price movement
+        return self.sized(self.s['budget'] or free * 0.995, free * 0.995)  # small margin for price movement
 
     def _record_trade(self, p, exit_price, qty, why, pnl=None, pnl_is_net=False):
         """Append one closed trade (max 10), notify Telegram with full details."""
@@ -305,6 +306,7 @@ class Live:
         except Exception:
             pass
         trade = dict(
+            ts=time.time(),
             time=time.strftime('%m-%d %H:%M'),
             symbol=p.get('symbol'),
             side='LONG' if side > 0 else 'SHORT',
@@ -437,11 +439,8 @@ class Live:
         budget = float(self.s.get('budget') or 0)
         free = self.futures_free()
         usable = free * 0.95 if free > 0 else 0.0
-        if budget > 0 and usable > 0:
-            return min(budget, usable)
-        if budget > 0:
-            return budget
-        return usable
+        return self.sized(budget or usable, usable if usable > 0 else budget)
+
 
     def check_order_size(self):
         symbol, step, _, minimum = self.futures_market()
@@ -504,9 +503,10 @@ class Live:
         try:
             entry = float(found.get('entryPrice') or order.get('avgPrice') or 0) or price
             # the stop must trigger well before liquidation (about 100/lev percent away)
-            dist = self.bot.dynamic_stop_distance(self.s['coin'], lev)  # per-coin volatility, never beyond the liquidation-safe maximum
+            manual = self.cfg('stop_mode') == 'manual'
+            dist = min(self.s['stop'] / 100, self.bot.stop_distance_fraction(lev)) if manual else self.bot.dynamic_stop_distance(self.s['coin'], lev)
             stop = self.floor(entry * (1 - side * dist), tick)  # short: stop above entry
-            tp = self.floor(entry * (1 + side * (self.bot.TP_R * dist + self.bot.fee_buffer('sl'))), tick)  # short: below entry
+            tp = self.floor(entry * (1 + side * (self.s['tp'] / 100 if manual else self.bot.TP_R * dist + self.bot.fee_buffer('sl'))), tick)  # short: below entry
             self.s['pos'].update(id=found['id'], qty=str(found['positionAmt']).lstrip('-'), entry=entry, stop=stop, tp=tp, dist=dist)
             self.save()
             self.call('POST', '/fapi/v1/positionSlTp', positionId=found['id'], symbol=symbol,
@@ -609,7 +609,7 @@ class Live:
                              (not 0.5 <= tp <= 30, 'حد سود باید بین ۰٫۵ تا ۳۰ درصد باشد')):
                 if bad:
                     raise ValueError(why)
-            self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, short=bool(short), auto=auto, on=False, error='')
+            self.s.update(coin=coin, budget=budget, stop=stop, tp=tp, lev=lev, short=bool(short), auto=auto, error='')  # on/off stays as it was
             self.save()
 
     def manual_buy(self, coin):
@@ -623,7 +623,7 @@ class Live:
                 account = self.call('GET', '/r/api/v1/account')
                 if not account.get('canTrade') or account.get('canWithdraw'):
                     raise RuntimeError('key must allow trading and NOT withdrawal')
-                self.s.update(coin=coin, error='')
+                self.s.update(coin=coin, error='', drain=False)
                 self.check_tradable()
                 self.buy(1)
                 self.note = 'خرید انجام شد' if self.s['pos'] else self.s['error']
@@ -649,6 +649,105 @@ class Live:
                 self.halt(str(e))
                 self.note = str(e)[:150]
 
+    DEFAULTS = dict(long_rsi=42, short_rsi=65, momentum=True, ind_exit=False, rsi_exit=70, tp_r=2.0, cooldown=15,
+                    stop_mode='auto', min_amount=0.0, max_amount=0.0, alloc={}, day_loss=0.0, max_losses=0, day_trades=0,
+                    price_url='', price_path='')
+    LIMITS = dict(long_rsi=(10, 60), short_rsi=(40, 90), rsi_exit=(50, 95), tp_r=(0.5, 10), cooldown=(1, 1440),
+                  min_amount=(0, 1e6), max_amount=(0, 1e6), day_loss=(0, 1e6), max_losses=(0, 100), day_trades=(0, 500))
+
+    def cfg(self, key):
+        return (self.s.get('cfg') or {}).get(key, self.DEFAULTS[key])
+
+    def alloc(self, coin):
+        return float(self.cfg('alloc').get(coin, 100))
+
+    def set_cfg(self, values):
+        for k, v in values.items():
+            if k in self.LIMITS:
+                v = type(self.DEFAULTS[k])(float(v or 0))
+                lo, hi = self.LIMITS[k]
+                if not lo <= v <= hi:
+                    raise ValueError(f'{k} باید بین {lo:g} و {hi:g} باشد')
+                values[k] = v
+        with self.lock:
+            self.s['cfg'] = dict(self.s.get('cfg') or {}, **values)
+            self.apply()
+            self.save()
+
+    def apply(self):
+        """Put the owner's rules on this object and on the bot, which computes the signals."""
+        self.LONG_RSI = self.bot.LONG_RSI = self.cfg('long_rsi')
+        self.bot.ENTRY_RSI = 100 - self.cfg('short_rsi')  # only the short side reads this now
+        self.bot.MOMENTUM_SHORT, self.bot.INDICATOR_EXITS = self.cfg('momentum'), self.cfg('ind_exit')
+        self.bot.RSI_EXIT, self.bot.TP_R = self.cfg('rsi_exit'), self.cfg('tp_r')
+
+    def sized(self, base, cap):
+        """Trade amount: this coin's share of the base, inside the min / max, never above the free balance."""
+        amount = base * (self.alloc(self.s['coin']) or 100) / 100
+        if self.cfg('max_amount'):
+            amount = min(amount, self.cfg('max_amount'))
+        amount = min(amount, cap)
+        return 0.0 if amount < self.cfg('min_amount') else amount
+
+    def guard(self):
+        """Switch the bot off when a loss or trade-count limit is reached."""
+        midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+        trades = self.s.get('trades') or []
+        today = [t for t in trades if t.get('ts', 0) >= midnight]
+        streak = 0
+        for t in trades:  # newest first
+            if t.get('ts', 0) < self.s.get('since', 0) or (t.get('pnl') or 0) >= 0:
+                break
+            streak += 1
+        why = None
+        if self.cfg('day_loss') and -sum(t.get('pnl') or 0 for t in today) >= self.cfg('day_loss'):
+            why = 'سقف ضرر روزانه پر شد'
+        elif self.cfg('max_losses') and streak >= self.cfg('max_losses'):
+            why = f'{streak} ضرر پشت سر هم'
+        elif self.cfg('day_trades') and len(today) >= self.cfg('day_trades'):
+            why = 'سقف تعداد معامله‌ی امروز پر شد'
+        if why:
+            self.s.update(on=False, error=why)
+            self.save()
+            self.say('ربات خاموش شد: ' + why)
+        return bool(why)
+
+    def soft_off(self):
+        """No new trades. The open one keeps its stop and is closed once it is in profit after fees."""
+        with self.lock:
+            self.s.update(on=False, drain=True)
+            self.save()
+
+    def draining(self, p, coin, price):
+        if not self.s.get('drain') or p.get('manual') or not price:
+            return False
+        side, entry = p.get('side', 1), float(p['entry'])
+        bid, ask = self.bot.book(coin, price)
+        return side * ((bid if side > 0 else ask) - entry) > entry * self.bot.fee_buffer('sl')
+
+    def self_check(self):
+        """[(label, ok)]. Clears a stale error only when the exchange could be read and nothing is unconfirmed."""
+        out = [('کلید صرافی', all(self.keys()))]
+        def attempt(label, fn):
+            try:
+                out.append((label, bool(fn())))
+            except Exception as e:
+                out.append((f'{label}: {str(e)[:80]}', False))
+        def account():
+            a = self.call('GET', '/r/api/v1/account')
+            return a.get('canTrade') and not a.get('canWithdraw')
+        attempt('اتصال به تبدیل و مجوز کلید', account)
+        out.append(('قیمت ارزها', all(self.bot.last_prices.get(c) for c in self.bot.COINS)))
+        out.append(('کندل ارزها', all(len(self.bot.history.get(c) or []) >= 40 for c in self.bot.COINS)))
+        with self.lock:
+            p = self.s['pos']
+            if p and p.get('lev', 1) > 1:
+                attempt('پوزیشن ربات در صرافی دیده می‌شود', lambda: self.position(p['symbol']))
+            if all(ok for _, ok in out) and (not p or p.get('ready')):
+                self.s['error'] = ''
+                self.save()
+        return out
+
     def enable(self):
         with self.lock:
             try:
@@ -669,7 +768,7 @@ class Live:
                     self.s['coin'] = before
                 else:
                     self.check_tradable()
-                self.s.update(on=True, error='', listed=self.futures_listed() if self.s['lev'] > 1 else [])
+                self.s.update(on=True, drain=False, error='', since=time.time(), listed=self.futures_listed() if self.s['lev'] > 1 else [])
             except Exception as e:
                 self.s.update(on=False, error=str(e)[:150])
             self.save()
@@ -694,7 +793,7 @@ class Live:
         """(coin, side) with a signal right now, most extreme RSI first. side 1 = long, -1 = short (futures only)."""
         found = []
         shorts = self.bot.SHORTS_ENABLED and self.s.get('short') and self.s['lev'] > 1
-        for coin in (self.bot.COINS if self.s['auto'] else [self.s['coin']]):
+        for coin in ([c for c in self.bot.COINS if self.alloc(c) > 0] if self.s['auto'] else [self.s['coin']]):
             price, hist = self.bot.last_prices.get(coin), self.bot.history.get(coin)
             if not price or not hist:
                 continue
@@ -833,7 +932,7 @@ class Live:
 
     def emergency(self):
         with self.lock:
-            self.s['on'] = False
+            self.s.update(on=False, drain=False)
             self.save()
             p = self.s['pos']
             if p and (p['ready'] or p.get('lev', 1) > 1 or p.get('qty')):
@@ -863,6 +962,8 @@ class Live:
                         p.pop('gone', None)
                         price = self.bot.last_prices.get(coin)
                         short = p.get('side', 1) < 0
+                        if signals_fresh and self.draining(p, coin, price):
+                            return self.close('bot switched off: closed in profit')
                         if signals_fresh:
                             why = self.rules_step(p, coin, price)
                             if why:
@@ -878,6 +979,8 @@ class Live:
                     if all(x['status'] in ('CANCELED', 'REJECTED') for x in legs):
                         return self.halt('protective orders are gone')
                     bids = self.call('GET', '/r/api/v1/depth', False, symbol=p['symbol'])['bids']
+                    if self.draining(p, coin, float(bids[0][0])):
+                        return self.close('bot switched off: closed in profit')
                     if float(bids[0][0]) < float(p['limit']):
                         self.close('price fell through the stop')
                     return
@@ -885,7 +988,9 @@ class Live:
                     if time.time() - self.s['last'] < 900:
                         return
                     self.s['error'] = ''
-                if not signals_fresh or time.time() - self.s['last'] <= 900:
+                if not signals_fresh or time.time() - self.s['last'] <= self.cfg('cooldown') * 60:
+                    return
+                if self.guard():
                     return
                 failed = None
                 for name, side in self.signals():

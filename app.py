@@ -221,6 +221,50 @@ def tabdeal_error():
         return str(e)[:120]
 
 
+EN = dict(p.split('=', 1) for p in """آزمایشگاه کریپتو پویا=Pouya Crypto Lab|تنظیمات=Settings|ثبت نام و ورود=Sign up / Log in|بکتست (فیوچرز)=Backtest (futures)|بکتست=Backtest|قیمت زنده=Live price|کندل=Candles|حافظه=Storage|دارایی‌ها=Assets|کیف اهرم حرفه‌ای=Futures wallet|آزاد برای معامله=Free to trade|سود/زیان باز (بعد از کارمزد)=Open P/L (after fees)|سود/زیان بسته‌شده (بعد از کارمزد)=Closed P/L (after fees)|ربات: =Bot: |روشن=On|خاموش=Off|روند=Trend|سیگنال=Signal|خرید=Buy|فروش=Sell|تلگرام=Telegram|صرافی و منبع قیمت=Exchange and price source|شرط ورود و خروج=Entry and exit rules|تقسیم پول و ریسک=Money and risk|پیشنهاد من: محافظت و کنترل=Protection and control|خطاها و عیب‌یابی=Errors and self-check|ذخیره=Save|تست=Test|حذف=Delete|توقف اضطراری=Emergency stop|عیب‌یابی=Run self-check|پاک کردن اجباری=Force clear|مبلغ پایه=Base amount|حداقل هر معامله=Minimum per trade|حداکثر هر معامله=Maximum per trade|ضریب (اهرم)=Leverage|حد ضرر و سود=Stop and target|حد ضرر ٪=Stop %|حد سود ٪=Target %|سقف ضرر روزانه=Daily loss limit|حداکثر معامله در روز=Max trades per day|خاموشی بعد از چند ضرر پشت سر هم=Stop after losses in a row|فاصله‌ی بین دو ورود (دقیقه)=Minutes between entries""".split('|'))
+
+
+def translate(lang, html):
+    """English labels for the Persian page (bot messages stay as written)."""
+    if lang == 'en':
+        for fa in sorted(EN, key=len, reverse=True):
+            html = html.replace(fa, EN[fa])
+    return html
+
+
+def custom_price(url, path, symbol):
+    """Price of one coin from the owner's JSON API, or None."""
+    try:
+        data = requests.get(url.replace('{symbol}', symbol), timeout=4).json()
+        for part in (path or 'price').split('.'):
+            data = data[int(part)] if isinstance(data, list) else data[part]
+        price = float(data)
+        return price if price > 0 else None
+    except Exception:
+        return None
+
+
+tabdeal_prices = bot.get_prices
+
+
+def get_prices():
+    prices, source = tabdeal_prices()
+    url, path = live.cfg('price_url'), live.cfg('price_path')
+    if not url:
+        return prices, source
+    with ThreadPoolExecutor(10) as pool:
+        got = dict(zip(bot.COINS, pool.map(lambda c: custom_price(url, path, bot.COINS[c]['symbol']), bot.COINS)))
+    merged = dict(prices or {})
+    for coin, price in got.items():
+        ref = merged.get(coin) or bot.last_prices.get(coin)
+        if price and (not ref or abs(price / ref - 1) <= 0.02):
+            merged[coin] = price
+    return merged, source + ' + custom'
+
+
+bot.get_prices = get_prices
+
+
 def worker():
     global status
     seeded, last_try, last_exit, last_minute = False, 0, 0, 0
@@ -367,6 +411,10 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <div class="card {{'c4' if real_open_pnl is not none and real_open_pnl>=0 else 'c5' if real_open_pnl is not none else 'c3'}}">📈 سود/زیان باز (بعد از کارمزد)<b dir="ltr">{{'%+.3f $'|format(real_open_pnl) if real_open_pnl is not none else '—'}}</b></div>
 <div class="card {{'c4' if real_closed_pnl>=0 else 'c5'}}">📊 سود/زیان بسته‌شده (بعد از کارمزد)<b dir="ltr">{{'%+.3f'|format(real_closed_pnl)}}</b></div></div>
 <p dir="auto">ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> <span class="r">{{w.error}} {{w.ferror}} {{real.error}}</span></p>
+<form method="post" action="/action" style="display:flex"><input type="hidden" name="csrf" value="{{csrf}}">
+<button style="flex:1;background:#047857" name="do" value="live_on" onclick="return confirm('با پول واقعی روشن شود؟')">روشن</button>
+<button style="flex:1;background:#be123c" name="do" value="live_off" onclick="return confirm('خاموش شود؟ معامله‌ی باز با حد ضرر می‌ماند و در سود بسته می‌شود.')">خاموش</button></form>
+{% if real.drain and real.pos %}<p>در حال خاموش شدن: منتظر بسته شدن معامله‌ی باز</p>{% endif %}
 {% if note %}<p class="r">{{note}}</p>{% endif %}
 <h3>{{t.market}}</h3><form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><div class="cards">{% for m in market %}<div class="pos" style="margin:0">
 <div class="row" style="border:0"><b style="color:#fbbf24">{{m[0]}}</b><b dir="ltr">{{m[1]}}</b></div>
@@ -421,34 +469,43 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <label><input type="checkbox" id="bs"> با شورت</label> <button id="bgo">اجرا</button>
 <p id="bout"></p><p>سود و ضرر، درصدِ مارجین هر معامله و بعد از کارمزد است. هزینه‌ی تأمین مالی و لیکویید شدن دقیق حساب نشده. نتیجه‌ی گذشته تضمین آینده نیست.</p></section>
 <section id="account"><h3>ثبت نام و ورود</h3></section>
-<section id="settings"><h3>{{t.settings}}</h3>
-{% if msg %}<div class="pos">{{t[msg]}}</div>{% endif %}
-<h3>🔴 ربات واقعی (پول واقعی) <small>نسخه ۱۰</small></h3>{% if real.listed %}<div class="pos">ارزهای دارای اهرم حرفه‌ای: <b dir="ltr">{{real.listed|join(' · ')}}</b></div>{% endif %}
-<div class="pos">وضعیت: <b>{{'روشن' if real.on else 'خاموش'}}</b>{% if real.error %}<p class="r" dir="auto">{{real.error}}</p>{% endif %}{% if note %}<p class="r" dir="auto">ذخیره نشد: {{note}}</p>{% endif %}
-{% if diag[0] or diag[1] %}<div class="pos"><b>🔍 چرا وارد نمی‌شود؟</b>{% for g in diag[0] %}<p class="r" dir="auto">⛔ {{g}}</p>{% endfor %}{% for l in diag[1] %}<p dir="auto"><small>{{l}}</small></p>{% endfor %}</div>{% endif %}
-{% if real.pos %}<p dir="ltr">{{real.pos.symbol}} qty {{real.pos.qty}} · entry {{real.pos.entry}} · stop {{real.pos.stop}} · tp {{real.pos.tp}}</p>{% endif %}</div>
-<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
-<p>ارز <select name="coin"><option value="auto" {{'selected' if real.auto}}>همه ارزها (خودکار)</option>{% for c,i in all_coins.items() %}<option value="{{c}}" {{'selected' if c==real.coin and not real.auto}}>{{i.symbol}}</option>{% endfor %}</select></p>
-<p>مبلغ هر خرید (USDT) — صفر یعنی کل موجودی تتر <input type="number" step="any" name="budget" value="{{real.budget}}"></p>
-<p>حد ضرر ٪ <input type="number" step="any" name="stop" value="{{real.stop}}"></p>
-<p>حد سود ٪ <input type="number" step="any" name="tp" value="{{real.tp}}"></p>
-<p>اهرم (۱ = اسپات، تا ۵۰) <input type="number" min="1" max="50" step="1" name="lev" value="{{real.lev}}"></p>
-<p dir="auto"><label><input type="checkbox" name="short" value="1" {{'checked' if real.short}}> 📉 فروش تعهدی (شورت) هم باز شود — فقط با اهرم بیشتر از ۱</label></p>
-<p dir="auto">⚠️ در ۵۰ برابر، حدود ۲٪ حرکت خلاف جهت کل وجه تضمین را می‌برد؛ برای همین حد ضرر خودکار حداکثر (۵۰ تقسیم بر اهرم)٪ است. با اهرم، مبلغ خرید یعنی وجه تضمین در کیف اهرم‌دار و نباید صفر باشد.</p><button name="do" value="live_save">ذخیره</button></form>
-<form class="pos" method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}">
-<button name="do" value="live_on" onclick="return confirm('با پول واقعی روشن شود؟')">روشن کردن</button>
-<button name="do" value="live_stop" style="background:#be123c">توقف اضطراری و فروش</button>
-<button name="do" value="live_forget" onclick="return confirm('حساب تبدیل را دستی بررسی کرده‌اید؟')">پاک کردن خطا</button></form>
-{% for line in real.log %}<div class="pos" dir="ltr"><small>{{line}}</small></div>{% endfor %}<form class="pos" method="post" action="/action" autocomplete="off"><input type="hidden" name="csrf" value="{{csrf}}"><b>✈️ {{t.tg}}</b>
-<input class="f" type="password" name="tg_token" autocomplete="new-password" placeholder="{{t.tg_token}} {{masked.tg_token}}">
-<input class="f" name="tg_chat" dir="ltr" placeholder="{{t.tg_chat}} {{masked.tg_chat}}">
-<button name="do" value="telegram">{{t.save}}</button><button name="do" value="tg_test">{{t.test}}</button><button name="do" value="tg_clear">{{t.delete}}</button></form>
-<form class="pos" method="post" action="/action" autocomplete="off"><input type="hidden" name="csrf" value="{{csrf}}"><b>🔑 {{t.exchange}}</b>
+<section id="settings"><h3>تنظیمات</h3>{% if note %}<p class="r">{{note}}</p>{% endif %}
+{% set f %}<form method="post" action="/action" autocomplete="off"><input type="hidden" name="csrf" value="{{csrf}}">{% endset %}
+{% macro num(label,name,value) %}<div class="row"><span>{{label}}</span><input type="number" step="any" name="{{name}}" value="{{value}}"></div>{% endmacro %}
+{% macro check(label,name,on) %}<div class="row"><span>{{label}}</span><input type="checkbox" name="{{name}}" {{'checked' if on}}></div>{% endmacro %}
+<details class="pos"><summary>✈️ تلگرام</summary>{{f}}
+<input class="f" type="password" name="tg_token" autocomplete="new-password" placeholder="Bot token {{masked.tg_token}}">
+<input class="f" name="tg_chat" placeholder="Chat ID {{masked.tg_chat}}">
+<button name="do" value="telegram">ذخیره</button><button name="do" value="tg_test">تست</button><button name="do" value="tg_clear">حذف</button></form></details>
+<details class="pos"><summary>🔑 صرافی و منبع قیمت</summary>{{f}}<b>کلید تبدیل (معامله فقط در تبدیل انجام می‌شود)</b>
 <input class="f" type="password" name="ex_key" autocomplete="new-password" placeholder="API Key {{masked.ex_key}}">
 <input class="f" type="password" name="ex_secret" autocomplete="new-password" placeholder="Secret Key {{masked.ex_secret}}">
-<small>{{t.ex_help}}</small><br>
-<button name="do" value="exchange">{{t.save}}</button><button name="do" value="ex_clear">{{t.delete}}</button></form>
-<p>{{t.language}}: <a class="b" href="/lang/fa">فارسی</a><a class="b" href="/lang/en">English</a></p></section>
+<button name="do" value="exchange">ذخیره</button><button name="do" value="ex_clear">حذف</button></form>
+{{f}}<b>منبع دلخواه قیمت (آدرس API، نه صفحه‌ی سایت)</b>
+<input class="f" name="price_url" value="{{cfg('price_url')}}" placeholder="https://.../price?symbol={symbol}USDT">
+<input class="f" name="price_path" value="{{cfg('price_path')}}" placeholder="جای قیمت در پاسخ، مثلا price یا data.last">
+<small>خالی بگذارید تا فقط تبدیل باشد. قیمتی که بیش از ۲٪ با تبدیل فرق کند نادیده گرفته می‌شود.</small><br><button name="do" value="cfg_price">تست و ذخیره</button></form></details>
+<details class="pos"><summary>🎯 شرط ورود و خروج</summary>{{f}}
+{{num('لانگ: RSI تا این عدد','long_rsi',cfg('long_rsi'))}}{{num('شورت: RSI از این عدد','short_rsi',cfg('short_rsi'))}}
+{{check('شورت فعال (اهرم بالای ۱)','short',real.short)}}{{check('شورت در شکست کف','momentum',cfg('momentum'))}}
+<div class="row"><span>حد ضرر و سود</span><select name="stop_mode"><option value="auto">خودکار (نوسان)</option><option value="manual" {{'selected' if cfg('stop_mode')=='manual'}}>دستی (درصد بخش پول)</option></select></div>
+{{num('نسبت سود به ضرر (خودکار)','tp_r',cfg('tp_r'))}}{{check('خروج با RSI/MACD در سود','ind_exit',cfg('ind_exit'))}}{{num('RSI خروج','rsi_exit',cfg('rsi_exit'))}}
+{{num('فاصله‌ی بین دو ورود (دقیقه)','cooldown',cfg('cooldown'))}}<button name="do" value="cfg_rules">ذخیره</button></form></details>
+<details class="pos"><summary>💰 تقسیم پول و ریسک</summary>{{f}}
+<div class="row"><span>ارز</span><select name="coin"><option value="auto">خودکار (چند ارز)</option>{% for k,i in all_coins.items() %}<option value="{{k}}" {{'selected' if not real.auto and real.coin==k}}>{{i.symbol}}</option>{% endfor %}</select></div>
+{{num('مبلغ پایه (USDT)','budget',real.budget)}}{{num('حداقل هر معامله (۰=بدون)','min_amount',cfg('min_amount'))}}{{num('حداکثر هر معامله (۰=بدون)','max_amount',cfg('max_amount'))}}
+{{num('ضریب (اهرم)','lev',real.lev)}}{{num('حد ضرر ٪','stop',real.stop)}}{{num('حد سود ٪','tp',real.tp)}}
+<p><b>سهم هر ارز از مبلغ پایه (٪)</b><br><small>۰ یعنی ربات آن ارز را نخرد. هر بار فقط یک پوزیشن باز می‌شود.</small></p>
+{% for k,i in all_coins.items() %}{{num(i.symbol,'alloc_'+k,cfg('alloc').get(k,100))}}{% endfor %}<button name="do" value="cfg_money">ذخیره</button></form></details>
+<details class="pos"><summary>🛡️ پیشنهاد من: محافظت و کنترل</summary>{{f}}
+{{num('سقف ضرر روزانه USDT (۰=خاموش)','day_loss',cfg('day_loss'))}}{{num('خاموشی بعد از چند ضرر پشت سر هم','max_losses',cfg('max_losses'))}}{{num('حداکثر معامله در روز','day_trades',cfg('day_trades'))}}
+<button name="do" value="cfg_guard">ذخیره</button></form>
+{{f}}<p>ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> <span class="r">{{real.error}}</span></p>
+<button name="do" value="live_stop" style="background:#be123c" onclick="return confirm('ربات خاموش و پوزیشن همین حالا بسته شود؟')">توقف اضطراری</button></form></details>
+<details class="pos"><summary>🧰 خطاها و عیب‌یابی</summary>{{f}}<p class="r">{{real.error or 'خطایی ثبت نشده'}}</p>
+<button name="do" value="live_check">عیب‌یابی</button><button name="do" value="live_forget" onclick="return confirm('حافظه‌ی پوزیشن ربات پاک و ربات خاموش می‌شود. حساب تبدیل را دستی بررسی کرده‌اید؟')">پاک کردن اجباری</button></form>
+{% for line in real.log %}<div dir="ltr"><small>{{line}}</small></div>{% endfor %}</details>
+<details class="pos"><summary>🌐 زبان / Language</summary><a class="b" href="/lang/fa">فارسی</a><a class="b" href="/lang/en">English</a></details></section>
 
 <div id="bar"><a href="#positions" class=""><i><svg viewBox="0 0 24 24"><path d="M4 19h16M6 16V9m6 7V5m6 11v-5"/></svg></i>{{t.positions_s}}</a><a href="#chart" class=""><i><svg viewBox="0 0 24 24"><path d="M7 3v4m0 8v4M5 7h4v8H5zM17 5v3m0 9v3M15 8h4v9h-4z"/></svg></i>{{t.chart_s}}</a><a href="#home" class="mid"><i><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></svg></i>{{t.home_s}}</a><a href="#history" class=""><i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i>{{t.history_s}}</a><a href="#wallet" class=""><i><svg viewBox="0 0 24 24"><path d="M4 6h15v13H4zM4 9h15M15 14h4"/></svg></i>{{t.wallet_s}}</a></div>
 <script>const nav=document.getElementById('nav');
@@ -483,7 +540,7 @@ $('coin').onchange=()=>{try{localStorage.coin=$('coin').value}catch(e){}load()};
 document.querySelectorAll('#tf button').forEach(b=>b.onclick=()=>{tf=b.dataset.i;try{localStorage.tf=tf}catch(e){}load()});
 document.getElementById('menu').onclick=e=>{e.stopPropagation();nav.classList.toggle('on')};
 document.onclick=e=>{if(!nav.contains(e.target))nav.classList.remove('on')};
-onhashchange=show;show();
+onhashchange=()=>{show();document.querySelectorAll('#settings details').forEach(d=>d.open=false)};show();
 let busy=false;
 async function refresh(){if(busy||document.hidden)return;busy=true;
 try{const r=await fetch('/',{cache:'no-store'});if(r.ok){const d=new DOMParser().parseFromString(await r.text(),'text/html');
@@ -644,7 +701,7 @@ def home():
             rsi_min = bot.rsi_low(h, bot.RSI_PERIOD, bot.RSI_LOOKBACK)
             macd, sig = bot.calculate_macd(h)
             tr, gap = bot.trend_info(c)
-            rsi_ok = rsi_min is not None and rsi_min <= bot.ENTRY_RSI
+            rsi_ok = rsi_min is not None and rsi_min <= live.LONG_RSI
             macd_ok = macd is not None and sig is not None and macd > sig
             if rsi is None:
                 rsi_cell = '…'
@@ -666,8 +723,8 @@ def home():
             market.append((info['symbol'], f'{price:,.4f}' if price else '--', rsi_cell, macd_cell, ema_cell, sig_cell))
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
-        return render_template_string(
-            PAGE, short=bot.allow_short, real=live.s, diag=live.diagnose(), real_card=real_position_card(), xl=XL[lang], note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl, real_closed_pnl=real_closed_pnl,
+        return translate(lang, render_template_string(
+            PAGE, cfg=live.cfg, short=bot.allow_short, real=live.s, diag=live.diagnose(), real_card=real_position_card(), xl=XL[lang], note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl, real_closed_pnl=real_closed_pnl,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,
@@ -684,12 +741,44 @@ def home():
             sums=dict(count=bot.archived['count'] + len(bot.trades),
                       net=bot.archived['net'] + sum(x.get('net_pnl') or 0 for x in bot.trades),
                       fee=bot.archived['fee'] + sum(x.get('total_fees') or 0 for x in bot.trades),
-                      wins=bot.archived['wins'] + sum((x.get('net_pnl') or 0) > 0 for x in bot.trades)))
+                      wins=bot.archived['wins'] + sum((x.get('net_pnl') or 0) > 0 for x in bot.trades))))
 
 
 @app.post('/action')
 def action():
     do = request.form.get('do')
+    if do and do.startswith('cfg_'):
+        form, live.note = request.form, ''
+        try:
+            if do == 'cfg_rules':
+                short = bool(form.get('short'))
+                live.set_cfg(dict({k: form[k] for k in ('long_rsi', 'short_rsi', 'tp_r', 'rsi_exit', 'cooldown')},
+                                  momentum=bool(form.get('momentum')), ind_exit=bool(form.get('ind_exit')),
+                                  stop_mode='manual' if form['stop_mode'] == 'manual' else 'auto'))
+                live.s['short'] = short
+                live.save()
+            elif do == 'cfg_money':
+                alloc = {c: float(form.get('alloc_' + c) or 0) for c in bot.COINS}
+                if not all(0 <= v <= 100 for v in alloc.values()):
+                    raise ValueError('سهم هر ارز باید بین ۰ تا ۱۰۰ باشد')
+                lev = form['lev']
+                live.configure(form['coin'], form['budget'], form['stop'], form['tp'], lev,
+                               short=bool(live.s.get('short')) and float(lev or 1) > 1)  # also switches the bot off
+                live.set_cfg(dict(alloc=alloc, min_amount=form['min_amount'], max_amount=form['max_amount']))
+            elif do == 'cfg_guard':
+                live.set_cfg({k: form[k] for k in ('day_loss', 'max_losses', 'day_trades')})
+            elif do == 'cfg_price':
+                url, path = form['price_url'].strip(), form['price_path'].strip()
+                if url:
+                    if not url.startswith('https://') or '{symbol}' not in url:
+                        raise ValueError('آدرس باید https باشد و {symbol} داشته باشد')
+                    if not custom_price(url, path, 'BTC'):
+                        raise ValueError('از این آدرس قیمتی خوانده نشد')
+                live.set_cfg(dict(price_url=url, price_path=path))
+            live.note = live.note or 'ذخیره شد'
+        except (KeyError, ValueError) as e:
+            live.note = str(e)[:150]
+        return redirect('/#settings')
     if do and do.startswith('live_'):
         live.note = ''
         try:
@@ -714,6 +803,10 @@ def action():
                     live.manual_buy(coin)
                 else:
                     live.note = 'قیمت زنده قطع است؛ خرید انجام نشد'
+            elif do == 'live_off':
+                live.soft_off()
+            elif do == 'live_check':
+                live.note = ' | '.join(('✅ ' if ok else '❌ ') + label for label, ok in live.self_check())
             elif do == 'live_forget':
                 live.forget()
         except KeyError:
@@ -722,7 +815,7 @@ def action():
             live.note = str(e)
         except Exception as e:
             live.note = str(e)[:150]
-        return redirect('/#positions' if do == 'live_close' else '/#home' if ':' in do else '/#settings')
+        return redirect('/#positions' if do == 'live_close' else '/#home' if ':' in do or do in ('live_on', 'live_off') else '/#settings')
     if do == 'start':
         running.set()
     elif do == 'stop':
