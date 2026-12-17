@@ -651,6 +651,8 @@ class Live:
         if self.amount() < need:
             raise RuntimeError(f'حداقل صرافی حدود {need:g} USDT')
 
+    LONG_RSI = 42  # long entry: RSI dipped to this or lower (was 35); shorts are unchanged
+
     def signals(self):
         """(coin, side) with a signal right now, most extreme RSI first. side 1 = long, -1 = short (futures only)."""
         found = []
@@ -665,7 +667,7 @@ class Live:
                 continue
             trend = self.bot.trend(coin)
             rsi_min = self.bot.rsi_low(hist, self.bot.RSI_PERIOD, self.bot.RSI_LOOKBACK)
-            if rsi_min is not None and rsi_min <= self.bot.ENTRY_RSI and macd > signal and trend == 1:
+            if rsi_min is not None and rsi_min <= self.LONG_RSI and macd > signal and trend == 1:
                 found.append((rsi_min, coin, 1))
             elif shorts and rsi >= 100 - self.bot.ENTRY_RSI and macd < signal and trend == -1:
                 found.append((100 - rsi, coin, -1))
@@ -708,7 +710,7 @@ class Live:
             tname = {1: 'صعودی', -1: 'نزولی', 0: 'نامشخص (کندل ۱۵د کهنه یا کم)'}.get(trend, '؟')
             facts = f'RSI {rsi:.0f} (کمینهٔ اخیر {self.bot.rsi_low(hist, self.bot.RSI_PERIOD, self.bot.RSI_LOOKBACK):.0f}) · MACD {"بالای" if macd > sig else "زیر"} سیگنال · روند {tname} · قیمت {"زیر" if price < low10 else "بالای"} کف ۱۰ کندل'
             rsi_min = self.bot.rsi_low(hist, self.bot.RSI_PERIOD, self.bot.RSI_LOOKBACK)
-            if rsi_min is not None and rsi_min <= self.bot.ENTRY_RSI and macd > sig and trend == 1:
+            if rsi_min is not None and rsi_min <= self.LONG_RSI and macd > sig and trend == 1:
                 verdict = '✅ سیگنال لانگ'
             elif rsi >= 100 - self.bot.ENTRY_RSI and macd < sig and trend == -1:
                 verdict = '✅ سیگنال شورت (برگشت)' if shorts else '⛔ سیگنال شورت ولی شورت غیرفعال'
@@ -721,7 +723,7 @@ class Live:
                     if not 20 < rsi < 50 and not rsi >= 70: miss.append('RSI بیرون محدودهٔ ۲۰ تا ۵۰')
                     if not price < low10: miss.append('قیمت هنوز زیر کف ۱۰ کندل نرفته')
                 elif trend == 1:
-                    if not (rsi_min is not None and rsi_min <= self.bot.ENTRY_RSI): miss.append(f'RSI در {self.bot.RSI_LOOKBACK} کندل اخیر به ≤ {self.bot.ENTRY_RSI} نرسیده (کمترین {rsi_min:.0f})')
+                    if not (rsi_min is not None and rsi_min <= self.LONG_RSI): miss.append(f'RSI در {self.bot.RSI_LOOKBACK} کندل اخیر به ≤ {self.LONG_RSI} نرسیده (کمترین {rsi_min:.0f})')
                     if not macd > sig: miss.append('MACD هنوز بالای سیگنال نیست')
                 else:
                     miss.append('روند ۱۵د نامشخص است')
