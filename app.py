@@ -542,11 +542,18 @@ document.getElementById('menu').onclick=e=>{e.stopPropagation();nav.classList.to
 document.onclick=e=>{if(!nav.contains(e.target))nav.classList.remove('on')};
 onhashchange=()=>{show();document.querySelectorAll('#settings details').forEach(d=>d.open=false)};show();
 let busy=false;
+function patch(a,b){const x=[...a.childNodes],y=[...b.childNodes];
+y.forEach((n,i)=>{const o=x[i];if(!o)a.appendChild(n);
+else if(o.nodeName!==n.nodeName)o.replaceWith(n);
+else if(n.nodeType!==1){if(o.nodeValue!==n.nodeValue)o.nodeValue=n.nodeValue}
+else{for(const t of [...o.attributes])if(!n.hasAttribute(t.name))o.removeAttribute(t.name);
+for(const t of n.attributes)if(o.getAttribute(t.name)!==t.value)o.setAttribute(t.name,t.value);patch(o,n)}});
+x.slice(y.length).forEach(o=>o.remove())}
 async function refresh(){if(busy||document.hidden)return;busy=true;
 try{const r=await fetch('/',{cache:'no-store'});if(r.ok){const d=new DOMParser().parseFromString(await r.text(),'text/html');
 document.body.classList.add('live');
 for(const id of ['home','positions','history']){const a=$(id),b=d.getElementById(id);
-if(a&&b&&!a.querySelector('details[open]'))a.innerHTML=b.innerHTML}}}catch(e){}busy=false}
+if(a&&b&&!a.querySelector('details[open]'))patch(a,b)}}}catch(e){}busy=false}
 setInterval(refresh,3000);setInterval(()=>{if(location.hash==='#chart')load()},10000)</script></html>'''
 
 

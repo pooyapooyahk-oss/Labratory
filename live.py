@@ -198,7 +198,7 @@ class Live:
         try:
             rows = {a: sum(v) for a, v in self.balances().items()}
             base = self.bot.COINS[self.s['coin']]['symbol']
-            self.wallet = dict(usdt=rows.get('USDT', 0.0), coin=rows.get(base, 0.0),
+            self.wallet = dict(self.wallet, usdt=rows.get('USDT', 0.0), coin=rows.get(base, 0.0),
                                time=time.strftime('%H:%M:%S') + ' UTC', error='')
         except Exception as e:
             self.wallet['error'] = str(e)[:120]
@@ -229,7 +229,7 @@ class Live:
                     pass
             self.wallet.update(ftotal=total, ffree=free, fpnl=pnl, ferror='')
         except Exception as e:
-            self.wallet.update(ftotal=None, ffree=None, fpnl=None, ferror=str(e)[:150])
+            self.wallet.update(ferror=str(e)[:150])  # keep the last good figures
 
     def futures_balance(self):
         """USDT in the pro leverage wallet: (total, free, open P/L). Read-only; paths are from Tabdeal's docs, field names are not confirmed."""
