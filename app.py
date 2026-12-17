@@ -415,7 +415,7 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <button style="flex:1;background:#047857" name="do" value="live_on" onclick="return confirm('با پول واقعی روشن شود؟')">روشن</button>
 <button style="flex:1;background:#be123c" name="do" value="live_off" onclick="return confirm('خاموش شود؟ معامله‌ی باز با حد ضرر می‌ماند و در سود بسته می‌شود.')">خاموش</button></form>
 {% if real.drain and real.pos %}<p>در حال خاموش شدن: منتظر بسته شدن معامله‌ی باز</p>{% endif %}
-{% if note %}<p class="r">{{note}}</p>{% endif %}
+{% if note %}<p class="{{'g' if note_ok else 'r'}}">{{note}}</p>{% endif %}
 <h3>{{t.market}}</h3><form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><div class="cards">{% for m in market %}<div class="pos" style="margin:0">
 <div class="row" style="border:0"><b style="color:#fbbf24">{{m[0]}}</b><b dir="ltr">{{m[1]}}</b></div>
 {% for label in ['RSI','MACD','روند','سیگنال'] %}<div class="row"><span>{{label}}</span><span dir="ltr" style="text-align:end">{{m[loop.index+1]}}</span></div>{% endfor %}
@@ -469,7 +469,7 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <label><input type="checkbox" id="bs"> با شورت</label> <button id="bgo">اجرا</button>
 <p id="bout"></p><p>سود و ضرر، درصدِ مارجین هر معامله و بعد از کارمزد است. هزینه‌ی تأمین مالی و لیکویید شدن دقیق حساب نشده. نتیجه‌ی گذشته تضمین آینده نیست.</p></section>
 <section id="account"><h3>ثبت نام و ورود</h3></section>
-<section id="settings"><h3>تنظیمات</h3>{% if note %}<p class="r">{{note}}</p>{% endif %}
+<section id="settings"><h3>تنظیمات</h3>{% if note %}<p class="{{'g' if note_ok else 'r'}}">{{note}}</p>{% endif %}
 {% set f %}<form method="post" action="/action" autocomplete="off"><input type="hidden" name="csrf" value="{{csrf}}">{% endset %}
 {% macro num(label,name,value) %}<div class="row"><span>{{label}}</span><input type="number" step="any" name="{{name}}" value="{{value}}"></div>{% endmacro %}
 {% macro check(label,name,on) %}<div class="row"><span>{{label}}</span><input type="checkbox" name="{{name}}" {{'checked' if on}}></div>{% endmacro %}
@@ -666,6 +666,10 @@ def real_position_card():
 
 @app.get('/')
 def home():
+    note = live.note or ''
+    note_ok = ('✅' in note and '❌' not in note) or note in ('ذخیره شد', 'خرید انجام شد', 'پوزیشن بسته شد')
+    if note_ok and time.time() - getattr(live, 'note_at', 0) > 10:
+        note = ''  # success messages disappear after 10 s; problems stay
     with bot.lock:
         opens = [p for p in (bot.position_snapshot(c) for c in bot.COINS) if p]
         cash = sum(bot.cash.values())
@@ -724,7 +728,7 @@ def home():
         lang = request.cookies.get('lang')
         lang = lang if lang in TEXT else 'fa'
         return translate(lang, render_template_string(
-            PAGE, cfg=live.cfg, short=bot.allow_short, real=live.s, diag=live.diagnose(), real_card=real_position_card(), xl=XL[lang], note=live.note, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl, real_closed_pnl=real_closed_pnl,
+            PAGE, cfg=live.cfg, short=bot.allow_short, real=live.s, diag=live.diagnose(), real_card=real_position_card(), xl=XL[lang], note=note, note_ok=note_ok, wallet=live.wallet, prices=bot.last_prices, all_coins=bot.COINS, lang=lang, t=TEXT[lang], status=status, conn=conn, cash=cash, total=total, pnl=total - bot.INITIAL_CAPITAL, open_pnl=open_pnl, real_closed_pnl=real_closed_pnl,
             opens=opens, market=market, trades=history_cards(lang), csrf=CSRF,
             levs=bot.ALLOWED_LEVERAGES, lev=int(bot.LEVERAGE),
             profiles=bot.RISK_PROFILES, risk=bot.risk_profile, fee_pct=bot.TRADE_FEE_PCT * 100, max_open=bot.max_open,
@@ -742,6 +746,13 @@ def home():
                       net=bot.archived['net'] + sum(x.get('net_pnl') or 0 for x in bot.trades),
                       fee=bot.archived['fee'] + sum(x.get('total_fees') or 0 for x in bot.trades),
                       wins=bot.archived['wins'] + sum((x.get('net_pnl') or 0) > 0 for x in bot.trades))))
+
+
+@app.after_request
+def stamp_note(response):
+    if request.path == '/action':
+        live.note_at = time.time()
+    return response
 
 
 @app.post('/action')
