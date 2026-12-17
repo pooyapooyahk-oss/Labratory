@@ -28,7 +28,7 @@ class Live:
             bot.observed_fee_pct = float(self.s.get('fee_seen') or 0)
         except (TypeError, ValueError):
             pass
-        self.s['trades'] = list(self.s.get('trades') or [])[:10]
+        self.s['trades'] = list(self.s.get('trades') or [])[:100]
         self.wallet = dict(usdt=None, coin=0.0, time='', error='')
         self.checked = 0
         self.note = ''  # why the last settings save was refused (display only)
@@ -87,6 +87,12 @@ class Live:
             total[x['asset']] = (free + float(x['free']), frozen + float(x['freeze']))
         return total
 
+    def missing(self, p):
+        """The exchange shows no position. Record the close only if that is still so 15 s later."""
+        first = p.setdefault('gone', time.time())
+        if time.time() - first >= 15:
+            self.futures_closed('closed on exchange (stop, target, liquidation or by hand)')
+
     def sync_open_position(self):
         """Adopt an open futures position from Tabdeal when the bot is not tracking it (e.g. after restart).
         Also clears local tracking when the exchange no longer has an open position."""
@@ -106,17 +112,12 @@ class Live:
                     break
             if found:
                 break
-        # Exchange has nothing open: drop a stale ready position only if APIs answered cleanly
+        # Exchange has nothing open: drop a stale ready position (keep in-flight opens)
         if not found:
             pos = self.s.get('pos')
             if pos and pos.get('ready') and errors == 0:
-                self.say(f'Exchange has no open position; cleared local tracking ({pos.get("symbol")})')
-                self.s['pos'] = None
-                self.save()
-            elif pos and pos.get('ready') and errors:
-                # keep local tracking; surface the error on the dashboard
-                self.s['error'] = f'could not re-read position ({errors} API errors)'[:150]
-                self.save()
+                if pos.get('lev', 1) > 1:  # spot holdings never show up as futures positions
+                    self.missing(pos)
             return
         try:
             amt = float(found.get('positionAmt') or 0)
@@ -148,6 +149,12 @@ class Live:
         # Opening in progress: do not overwrite
         if pos and not pos.get('ready'):
             return
+        # a different market is open now: the tracked trade has ended, record it before adopting the new one
+        if pos and str(pos.get('symbol', '')).replace('_', '') != str(symbol).replace('_', ''):
+            if pos.get('lev', 1) <= 1:
+                return
+            self.futures_closed('closed on exchange')
+            pos = None
         # Already tracking same market: refresh qty/entry from exchange
         if pos and pos.get('ready') and str(pos.get('symbol', '')).replace('_', '') == str(symbol).replace('_', ''):
             pos.update(qty=str(qty), entry=entry or pos.get('entry'), lev=lev or pos.get('lev'), side=side)
@@ -180,6 +187,10 @@ class Live:
 
     def refresh(self):
         """Balances for the dashboard, at most once a minute."""
+        with self.lock:
+            self._refresh()
+
+    def _refresh(self):
         if time.time() - self.checked < 60 or not all(self.keys()):
             return
         self.checked = time.time()
@@ -308,7 +319,7 @@ class Live:
             stop=p.get('stop'),
             tp=p.get('tp'),
         )
-        self.s['trades'] = [trade] + list(self.s.get('trades') or [])[:9]
+        self.s['trades'] = [trade] + list(self.s.get('trades') or [])[:99]
         self.s['pos'], self.checked = None, 0
         # the bot stays ON after a close and looks for the next signal (stop it with the emergency/stop button)
         self.save()  # persist before notify so a crash does not lose the close
@@ -364,28 +375,26 @@ class Live:
         return other
 
     def position(self, symbol):
-        """Fetch one open futures position from Tabdeal.
-
-        Official endpoints:
-          - GET /r/fapi/v3/positionRisk  (open positions / risk)
-          - GET /r/fapi/v1/position      (history; filter isActive=1)
-
-        Raises on total API failure so callers do NOT treat the position as closed.
-        Returns None only when the exchange answered successfully and there is no open size.
-        """
-        target = (symbol or '').replace('_', '')
-        symbols_try = []
-        if symbol:
-            symbols_try.append(symbol)
-            alt = symbol.replace('_', '') if '_' in symbol else (symbol[:-4] + '_USDT' if symbol.endswith('USDT') else symbol)
-            if alt not in symbols_try:
-                symbols_try.append(alt)
-        else:
-            symbols_try = [None]
+        """Fetch one open futures position. Tries several field shapes Tabdeal may return."""
+        target = symbol.replace('_', '')
+        rows = None
+        last_err = None
+        for path in ('/r/fapi/v1/position', '/r/fapi/v1/positions', '/r/fapi/v3/position'):
+            try:
+                data = self.call('GET', path, symbol=symbol)
+                rows = data if isinstance(data, list) else data.get('positions') or data.get('data') or [data]
+                break
+            except Exception as e:
+                last_err = e
+                continue
+        if rows is None:
+            if last_err:
+                raise last_err
+            return None
 
         def amt_of(row):
             for k in ('positionAmt', 'position_amt', 'qty', 'quantity', 'size', 'amount'):
-                v = row.get(k) if isinstance(row, dict) else None
+                v = row.get(k)
                 if v is not None:
                     try:
                         return float(v)
@@ -395,62 +404,22 @@ class Live:
 
         def status_ok(row):
             st = str(row.get('status') or row.get('positionStatus') or 'ACTIVE').upper()
-            # positionRisk often has no status field
             return st in ('', 'ACTIVE', 'OPEN', 'BOTH', 'LONG', 'SHORT')
 
-        def match_row(rows):
-            for x in rows or []:
-                if not x or not isinstance(x, dict):
-                    continue
-                sym = str(x.get('symbol') or x.get('tabdealSymbol') or '').replace('_', '')
-                if target and sym and sym != target:
-                    continue
-                if not status_ok(x):
-                    continue
-                if abs(amt_of(x)) > 0:
-                    x = dict(x)
-                    x['positionAmt'] = amt_of(x)
-                    if not x.get('symbol'):
-                        x['symbol'] = symbol
-                    # side from signed amount or explicit fields
-                    if x.get('side') is None and x.get('positionSide') is None:
-                        x['side'] = 'BUY' if amt_of(x) > 0 else 'SELL'
-                    return x
-            return None
-
-        last_err = None
-        answered = False
-
-        # 1) positionRisk — best source for currently open positions
-        for sym in symbols_try:
-            try:
-                params = {} if not sym else {'symbol': sym}
-                data = self.call('GET', '/r/fapi/v3/positionRisk', **params)
-                answered = True
-                rows = data if isinstance(data, list) else data.get('positions') or data.get('data') or [data]
-                found = match_row(rows)
-                if found:
-                    return found
-            except Exception as e:
-                last_err = e
-
-        # 2) position history with isActive=1
-        for sym in symbols_try:
-            try:
-                params = {'isActive': 1}
-                if sym:
-                    params['symbol'] = sym
-                data = self.call('GET', '/r/fapi/v1/position', **params)
-                answered = True
-                rows = data if isinstance(data, list) else data.get('positions') or data.get('data') or [data]
-                found = match_row(rows)
-                if found:
-                    return found
-            except Exception as e:
-                last_err = e
-
-        if not answered and last_err:
-            raise last_err  # network/404/auth: do not pretend the position is closed
+        for x in rows:
+            if not x or not isinstance(x, dict):
+                continue
+            sym = str(x.get('symbol') or x.get('tabdealSymbol') or '').replace('_', '')
+            if sym and sym != target:
+                continue
+            if not status_ok(x):
+                continue
+            if abs(amt_of(x)) > 0:
+                # normalise so downstream always finds positionAmt
+                x = dict(x)
+                x.setdefault('positionAmt', amt_of(x))
+                x.setdefault('symbol', symbol)
+                return x
         return None
 
     def futures_free(self):
@@ -527,10 +496,8 @@ class Live:
                 break
             time.sleep(1)
         else:
-            try:
-                self.call('DELETE', '/fapi/v1/position', symbol=symbol)
-            except Exception:
-                pass
+            # if this close fails, the error leaves pos tracked and step() halts
+            self.call('DELETE', '/fapi/v1/position', symbol=symbol)
             self.s['pos'] = None
             self.save()
             raise RuntimeError('سفارش ارسال شد ولی پوزیشن پیدا نشد')
@@ -545,7 +512,10 @@ class Live:
             self.call('POST', '/fapi/v1/positionSlTp', positionId=found['id'], symbol=symbol,
                       slPrice=stop, tpPrice=tp, workingType='MARK_PRICE')
         except Exception as e:
-            self.call('DELETE', '/fapi/v1/position', symbol=symbol)  # never leave it unprotected
+            try:
+                self.call('DELETE', '/fapi/v1/position', symbol=symbol)  # never leave it unprotected
+            except Exception as close_error:
+                raise RuntimeError(f'POSITION MAY BE OPEN WITHOUT STOP: {close_error}') from e
             self.s['pos'] = None
             self.s.update(on=False, error=f'SL/TP failed, position closed: {e}'[:150])
             return self.say(self.s['error'])
@@ -790,9 +760,14 @@ class Live:
         tp = self.floor(entry * (1 + self.s['tp'] / 100), tick)
         self.s['pos'].update(qty=qty, entry=entry, stop=stop, limit=limit, tp=tp)
         self.save()
-        self.call('POST', '/api/v1/order/oco', symbol=symbol, side='SELL', quantity=qty, price=tp, stopPrice=stop,
-                  stopLimitPrice=limit, listClientOrderId=cid + 'o', limitClientOrderId=cid + 't',
-                  stopClientOrderId=cid + 's')
+        try:
+            self.call('POST', '/api/v1/order/oco', symbol=symbol, side='SELL', quantity=qty, price=tp, stopPrice=stop,
+                      stopLimitPrice=limit, listClientOrderId=cid + 'o', limitClientOrderId=cid + 't',
+                      stopClientOrderId=cid + 's')
+        except Exception as e:
+            self.close('protective order refused')  # if the sell also fails, pos stays and step() halts
+            self.s.update(on=False, error=f'OCO failed, coin sold: {e}'[:150])
+            return self.say(self.s['error'])
         self.s['pos']['ready'], self.checked = True, 0
         self.say(f'BUY {qty} {symbol} @ {entry:g} | stop {stop} | tp {tp}')
 
@@ -801,13 +776,14 @@ class Live:
         if not p:
             return
         if float(p.get('lev') or 1) > 1:
-            err = None
             try:
                 self.call('DELETE', '/fapi/v1/position', symbol=p['symbol'])
             except Exception as e:
-                err = e
-            # Always record locally even if the exchange call failed (may already be closed)
-            self.futures_closed(why if not err else f'{why} ({err})')
+                # accept the failure only if the exchange confirms nothing is open
+                if self.position(p['symbol']):
+                    raise
+                why = f'{why} ({e})'
+            self.futures_closed(why)
             return
         try:
             self.call('DELETE', '/api/v1/orderList', symbol=p['symbol'], listClientOrderId=p['cid'] + 'o')
@@ -821,7 +797,7 @@ class Live:
             self.s['on'] = False
             self.save()
             p = self.s['pos']
-            if p and p['ready']:
+            if p and (p['ready'] or p.get('lev', 1) > 1 or p.get('qty')):
                 try:
                     self.close('emergency stop')
                 except Exception as e:
@@ -843,27 +819,9 @@ class Live:
                     if not p['ready']:
                         return self.halt('buy sent but stop not confirmed')
                     if p.get('lev', 1) > 1:
-                        try:
-                            ex_pos = self.position(p['symbol'])
-                        except Exception as e:
-                            # API down / wrong path: keep tracking, show error, do not abandon the position
-                            self.s['error'] = f'position sync: {e}'[:150]
-                            self.save()
-                            return
-                        if not ex_pos:
-                            return self.futures_closed('closed on exchange (stop, target or liquidation)')
-                        # refresh qty/entry from exchange while we manage it
-                        try:
-                            amt = abs(float(ex_pos.get('positionAmt') or 0))
-                            if amt:
-                                p['qty'] = str(amt)
-                            ep = float(ex_pos.get('entryPrice') or ex_pos.get('avgPrice') or 0)
-                            if ep:
-                                p['entry'] = ep
-                            if ex_pos.get('id') or ex_pos.get('positionId'):
-                                p['id'] = ex_pos.get('id') or ex_pos.get('positionId')
-                        except (TypeError, ValueError):
-                            pass
+                        if not self.position(p['symbol']):
+                            return self.missing(p)
+                        p.pop('gone', None)
                         price = self.bot.last_prices.get(coin)
                         short = p.get('side', 1) < 0
                         if signals_fresh:
