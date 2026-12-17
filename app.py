@@ -349,16 +349,17 @@ button:active::after{background-size:300% 300%;opacity:1;transition:0s}
 #bar a{transition:color .2s,border-color .2s,transform .2s}#bar a:active{transform:scale(.9)}
 #bar a.on i{animation:fadeUp .3s ease both}
 nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-4px);background:#ffffff14}
+.live .card,.live .pos,.live section.on{animation:none}
 </style>
 <header><button id="menu" aria-label="menu">☰</button><h3 dir="rtl">آزمایشگاه کریپتو پویا</h3></header>
 <nav id="nav"><a href="#settings">تنظیمات</a><a href="#account">ثبت نام و ورود</a><a href="#backtest">بکتست</a></nav>
 {% if withdraw %}<div class="pos">💸 <b>{{t.wd_on_title}}</b><div class="row"><span>{{t.positions}}</span><b dir="ltr">{{opens|length}}</b></div>
 <div class="row"><span>{{t.cash}}</span><b dir="ltr">${{'{:,.2f}'.format(cash)}}</b></div>
 {% if not opens %}<p class="g">✅ {{t.wd_done}}</p>{% endif %}</div>{% endif %}
-<div class="pos">{% for label,keys in [('قیمت زنده',['tabdeal']),('کندل',['candles','exit']),('حافظه',['storage'])] %}{% set st = [] %}{% for k in keys if k in conn %}{% set _ = st.append(conn[k][0]) %}{% endfor %}
-<div class="row"><span>{{label}}</span><span>{{'🔴' if false in st else '🟡' if none in st or not st else '🟢'}}</span></div>{% endfor %}</div>
 
-<section id="home"><h3>دارایی‌ها</h3>
+<section id="home"><div class="pos" style="display:flex;justify-content:space-around;padding:8px;font-size:13px">{% for label,keys in [('قیمت زنده',['tabdeal']),('کندل',['candles','exit']),('حافظه',['storage'])] %}{% set st = [] %}{% for k in keys if k in conn %}{% set _ = st.append(conn[k][0]) %}{% endfor %}
+<span style="white-space:nowrap">{{label}} {{'🔴' if false in st else '🟡' if none in st or not st else '🟢'}}</span>{% endfor %}</div>
+<h3>دارایی‌ها</h3>
 {% set w = wallet %}{% set p = real.pos if real.pos and real.pos.ready else none %}
 {% set real_open_pnl = real_card.pnl if real_card is defined and real_card and real_card.pnl is not none else (w.fpnl if w.fpnl is defined and w.fpnl is not none else none) %}
 <div class="cards"><div class="card c1">🚀 کیف اهرم حرفه‌ای<b dir="ltr">{{'$%.3f'|format(w.ftotal) if w.ftotal is defined and w.ftotal is not none else '—'}}</b></div>
@@ -367,10 +368,11 @@ nav a{transition:background .2s,transform .2s}nav a:hover{transform:translateX(-
 <div class="card {{'c4' if real_closed_pnl>=0 else 'c5'}}">📊 سود/زیان بسته‌شده (بعد از کارمزد)<b dir="ltr">{{'%+.3f'|format(real_closed_pnl)}}</b></div></div>
 <p dir="auto">ربات: <b>{{'روشن' if real.on else 'خاموش'}}</b> <span class="r">{{w.error}} {{w.ferror}} {{real.error}}</span></p>
 {% if note %}<p class="r">{{note}}</p>{% endif %}
-<h3>{{t.market}}</h3><form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><div class="w"><table><tr>{% for h in t.mcols %}<th>{{h}}{% endfor %}<th>دستی</tr>
-{% for m in market %}<tr>{% for cell in m %}<td>{{cell}}{% endfor %}<td style="white-space:nowrap">
-<button name="do" value="live_buy:{{m[0]}}" style="background:#047857" onclick="return confirm('خرید واقعی (لانگ) {{m[0]}} با اهرم {{real.lev}} و مبلغ {{real.budget or 'کل موجودی'}}؟')">خرید</button>
-<button name="do" value="live_sell:{{m[0]}}" style="background:#be123c" onclick="return confirm('بستن پوزیشن {{m[0]}}؟')">فروش</button></tr>{% endfor %}</table></div></form></section>
+<h3>{{t.market}}</h3><form method="post" action="/action"><input type="hidden" name="csrf" value="{{csrf}}"><div class="cards">{% for m in market %}<div class="pos" style="margin:0">
+<div class="row" style="border:0"><b style="color:#fbbf24">{{m[0]}}</b><b dir="ltr">{{m[1]}}</b></div>
+{% for label in ['RSI','MACD','روند','سیگنال'] %}<div class="row"><span>{{label}}</span><span dir="ltr" style="text-align:end">{{m[loop.index+1]}}</span></div>{% endfor %}
+<div style="display:flex"><button style="flex:1;background:#047857" name="do" value="live_buy:{{m[0]}}" onclick="return confirm('خرید واقعی (لانگ) {{m[0]}} با اهرم {{real.lev}} و مبلغ {{real.budget or 'کل موجودی'}}؟')">خرید</button>
+<button style="flex:1;background:#be123c" name="do" value="live_sell:{{m[0]}}" onclick="return confirm('بستن پوزیشن {{m[0]}}؟')">فروش</button></div></div>{% endfor %}</div></form></section>
 <section id="positions"><h3>پوزیشن باز (واقعی)</h3>{% if real_card %}{% set c = real_card %}<div class="pos" style="border-inline-start:5px solid {{'#f59e0b' if not c.ready else ('#22c55e' if c.pnl is none or c.pnl>=0 else '#ef4444')}}">
 <div class="row" style="border:0"><span dir="ltr"><b>{{c.symbol}}</b> <b class="{{'g' if c.side=='LONG' else 'r'}}">{{c.side}}</b> · {{c.lev}}x</span>{% if c.pnl is not none %}<b dir="ltr" class="{{'g' if c.pnl>=0 else 'r'}}">{{'%+.3f $'|format(c.pnl)}} ({{'%+.1f'|format(c.pnl_pct)}}%)</b>{% endif %}</div>
 {% if not c.ready %}<div class="row"><span>⚠️ سفارش فرستاده شده ولی حد ضرر/سود هنوز تأیید نشده</span></div>{% endif %}
@@ -482,7 +484,13 @@ document.querySelectorAll('#tf button').forEach(b=>b.onclick=()=>{tf=b.dataset.i
 document.getElementById('menu').onclick=e=>{e.stopPropagation();nav.classList.toggle('on')};
 document.onclick=e=>{if(!nav.contains(e.target))nav.classList.remove('on')};
 onhashchange=show;show();
-setInterval(()=>{if(!nav.classList.contains('on')&&location.hash!=='#settings'&&location.hash!=='#chart'&&location.hash!=='#backtest'&&!document.querySelector('details[open]'))location.reload();if(location.hash==='#chart')load()},10000)</script></html>'''
+let busy=false;
+async function refresh(){if(busy||document.hidden)return;busy=true;
+try{const r=await fetch('/',{cache:'no-store'});if(r.ok){const d=new DOMParser().parseFromString(await r.text(),'text/html');
+document.body.classList.add('live');
+for(const id of ['home','positions','history']){const a=$(id),b=d.getElementById(id);
+if(a&&b&&!a.querySelector('details[open]'))a.innerHTML=b.innerHTML}}}catch(e){}busy=false}
+setInterval(refresh,3000);setInterval(()=>{if(location.hash==='#chart')load()},10000)</script></html>'''
 
 
 TEXT = {
